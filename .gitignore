@@ -13,3 +13,5 @@ data/
 *.xlsx
 # Old SQLite data from the legacy app
 legacy/data/
+.vercel
+.env*

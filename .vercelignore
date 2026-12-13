@@ -1,0 +1,9 @@
+# Never upload local secrets, business data or the old app
+.env*
+.neon
+*.xlsx
+legacy/
+data/
+*.db
+.output/
+node_modules/
