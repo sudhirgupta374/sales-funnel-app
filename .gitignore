@@ -1,0 +1,15 @@
+node_modules/
+data/
+*.db
+*.db-*
+.neon
+.env.local
+.env
+.output/
+.tanstack/
+.vercel/
+
+# Source spreadsheet holds real customer/deal data; not needed by the app
+*.xlsx
+# Old SQLite data from the legacy app
+legacy/data/

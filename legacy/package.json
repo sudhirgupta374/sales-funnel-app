@@ -1,0 +1,22 @@
+{
+  "name": "sales-funnel-app",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Team sales funnel tracker: deals, order book, win-loss, must-win, accounts and channel partners",
+  "main": "server.js",
+  "type": "commonjs",
+  "engines": {
+    "node": ">=22.13"
+  },
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node --watch server.js",
+    "test": "node --test test/",
+    "demo:load": "node scripts/demo-data.js load",
+    "demo:remove": "node scripts/demo-data.js remove"
+  },
+  "dependencies": {
+    "chart.js": "^4.6.3",
+    "express": "^5.3.0"
+  }
+}
