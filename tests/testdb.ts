@@ -3,7 +3,7 @@ import { drizzle } from 'drizzle-orm/pglite'
 import { migrate } from 'drizzle-orm/pglite/migrator'
 import * as schema from '../src/server/schema.ts'
 import type { DB } from '../src/server/db.ts'
-import { seedReference } from '../src/server/services.ts'
+import { seedReference } from '../src/server/seed.ts'
 
 // A fresh in-memory Postgres with the real migrations applied.
 export async function testDb(): Promise<DB> {

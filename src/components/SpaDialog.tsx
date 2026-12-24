@@ -1,0 +1,131 @@
+// SPA (Special Price Approval) for one opportunity: the revisions made so far (download any of them) and the form
+// for a new revision. The product lines come from the opportunity's application areas (packs and price per pack).
+import { useEffect, useState } from 'react'
+import type { CompanyOption } from './Companies.tsx'
+import { ErrorBox, Field, Loading, Modal, SearchSelect, fmtDate, fmtNum, useFeedback } from './ui.tsx'
+import { createSpaFn, listCompanyOptionsFn, listSpasFn, spaDraftFn } from '../lib/api.ts'
+import { masterOptions, useMeta } from '../lib/session.ts'
+import type { SpaInput } from '../server/services.ts'
+
+type Draft = Awaited<ReturnType<typeof spaDraftFn>>
+type Revision = Awaited<ReturnType<typeof listSpasFn>>[number]
+
+const download = (id: number) => { window.location.href = `/api/export/spa-${id}.xlsx` }
+
+export function SpaDialog({ opportunityId, onClose }: { opportunityId: number; onClose: () => void }) {
+  const meta = useMeta()
+  const { toast } = useFeedback()
+  const [draft, setDraft] = useState<Draft | null>(null)
+  const [revisions, setRevisions] = useState<Revision[]>([])
+  const [companies, setCompanies] = useState<CompanyOption[]>([])
+  const [input, setInput] = useState<SpaInput | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [making, setMaking] = useState(false)
+
+  const reload = async () => {
+    const [d, r, c] = await Promise.all([spaDraftFn({ data: { id: opportunityId } }), listSpasFn({ data: { id: opportunityId } }), listCompanyOptionsFn()])
+    setDraft(d); setInput(d.input); setRevisions(r); setCompanies(c)
+    if (!r.length) setMaking(true)
+  }
+  useEffect(() => { reload().catch((e) => setError((e as Error).message)) }, [opportunityId])
+
+  const set = <K extends keyof SpaInput>(k: K, v: SpaInput[K]) => setInput((i) => (i ? { ...i, [k]: v } : i))
+  const customers = companies.filter((c) => (c.kind === 'account' || c.kind === 'partner') && (c.active || c.id === input?.customerId))
+    .map((c) => ({ value: String(c.id), label: c.name, group: c.kind === 'account' ? 'Accounts' : 'Channel partners' }))
+  const total = draft?.lines.reduce((s, l) => s + l.billing, 0) ?? 0
+
+  const save = async () => {
+    if (!input) return
+    setError(null); setBusy(true)
+    try {
+      const row = await createSpaFn({ data: { id: opportunityId, input } })
+      toast(`SPA-${row.revision} saved`)
+      download(row.id)
+      setMaking(false)
+      await reload()
+    } catch (e) { setError((e as Error).message) } finally { setBusy(false) }
+  }
+
+  return (
+    <Modal title="Special Price Approval (SPA)" onClose={onClose}>
+      {!draft || !input ? (error ? <ErrorBox error={error} /> : <Loading />) : (
+        <div className="spa">
+          {revisions.length ? (
+            <div className="section">
+              <h3>Revisions</h3>
+              <table className="lines"><thead><tr><th>SPA</th><th>Made</th><th>By</th><th className="num">Total (₹ L)</th><th /></tr></thead>
+                <tbody>{revisions.map((r) => (
+                  <tr key={r.id}><td><strong>SPA-{r.revision}</strong></td><td>{fmtDate(r.createdAt)}</td><td>{r.createdByName ?? '–'}</td>
+                    <td className="num">{fmtNum(r.totalL)}</td><td><button type="button" className="link" onClick={() => download(r.id)}>Download Excel</button></td></tr>
+                ))}</tbody></table>
+              {!making ? <div className="form-actions"><button type="button" className="primary" onClick={() => setMaking(true)}>+ New revision</button></div> : null}
+            </div>
+          ) : null}
+
+          {making ? <>
+            <h3>{revisions.length ? `New revision (SPA-${revisions[0].revision + 1})` : 'New SPA (SPA-1)'}</h3>
+            <div className="form-grid">
+              <Field name="spaSegment" label="Customer segment" type="select" required noBlank
+                options={masterOptions(meta, 'customerSegment', input.customerSegmentId)} value={input.customerSegmentId ?? ''}
+                onChange={(v) => set('customerSegmentId', v ? Number(v) : null)} />
+              <div className="field">
+                <label>Customer (billed to) *</label>
+                <SearchSelect ariaLabel="Customer" value={input.customerId ? String(input.customerId) : ''} options={customers}
+                  onChange={(v) => {
+                    const c = companies.find((x) => x.id === Number(v))
+                    setInput((i) => (i ? { ...i, customerId: v ? Number(v) : null, customerCode: c?.sapCustomerCode || i.customerCode } : i))
+                  }} />
+              </div>
+              <Field name="spaCode" label="Customer code" value={input.customerCode} onChange={(v) => set('customerCode', v)} hint="From the company's SAP customer code, if set" />
+              <Field name="spaPayment" label="Payment terms" type="select" required options={masterOptions(meta, 'paymentTerm', input.paymentTermId)}
+                value={input.paymentTermId ?? ''} onChange={(v) => set('paymentTermId', v ? Number(v) : null)} />
+              <Field name="spaFrom" label="Valid from" type="date" required value={input.validFrom} onChange={(v) => set('validFrom', v)} />
+              <Field name="spaTill" label="Valid till" type="date" value={input.validTill} onChange={(v) => set('validTill', v)} />
+              <Field name="spaTax" label="Tax / freight" type="select" required noBlank options={masterOptions(meta, 'taxTerm', input.taxTermId)}
+                value={input.taxTermId ?? ''} onChange={(v) => set('taxTermId', v ? Number(v) : null)} />
+              <Field name="spaOrc" label="ORC (if any) % with details" value={input.orc} onChange={(v) => set('orc', v)} />
+              <Field name="spaOther" label="Other products expected" value={input.otherProducts} onChange={(v) => set('otherProducts', v)} wide />
+              <Field name="spaRemarks" label="Any other conditions / remarks" type="textarea" value={input.remarks} onChange={(v) => set('remarks', v)} wide />
+            </div>
+
+            <h3 style={{ marginTop: 14 }}>Products (from the application areas)</h3>
+            {draft.lines.length ? (
+              <div className="table-wrap"><table className="lines">
+                <thead><tr><th>Product</th><th>SAP code</th><th className="num">Pack</th><th className="num">Price per pack (₹)</th><th className="num">Quantity (packs)</th><th className="num">Billing value (₹)</th><th className="num">Rate per unit (₹)</th></tr></thead>
+                <tbody>{draft.lines.map((l, i) => (
+                  <tr key={i}><td>{l.product}</td><td className="muted">{l.sapCode}</td><td className="num">{fmtNum(l.packSize)} {l.packUnit}</td>
+                    <td className="num">{fmtNum(l.pricePerPack)}</td><td className="num">{fmtNum(l.packs, 0)}</td><td className="num">{fmtNum(l.billing)}</td><td className="num">{fmtNum(l.ratePerUnit)}</td></tr>
+                ))}</tbody>
+                <tfoot><tr><td colSpan={5}>Total business scope: ₹{fmtNum(total / 1e5)} L</td><td className="num">{fmtNum(total)}</td><td /></tr></tfoot>
+              </table></div>
+            ) : <p className="muted">No products yet: add them to the application areas first.</p>}
+            <p className="hint">Ex-factory and discount are left empty; prices come from the price per unit on each product line.</p>
+
+            <h3 style={{ marginTop: 14 }}>Competition products (optional)</h3>
+            {input.competitors.map((c, i) => (
+              <div className="spa-comp" key={i}>
+                <SearchSelect ariaLabel="Competitor" placeholder="— competitor —" value={c.competitorId ? String(c.competitorId) : ''}
+                  options={masterOptions(meta, 'competitor', c.competitorId).map(([v, label]) => ({ value: String(v), label }))}
+                  onChange={(v) => set('competitors', input.competitors.map((x, j) => (j === i ? { ...x, competitorId: v ? Number(v) : null } : x)))} />
+                {(['product', 'packSize', 'price', 'qty'] as const).map((k) => (
+                  <input key={k} aria-label={k} placeholder={{ product: 'Product', packSize: 'Pack size', price: 'Price per pack', qty: 'Quantity' }[k]}
+                    type={k === 'product' ? 'text' : 'number'} min={0} step="any" value={c[k] ?? ''}
+                    onChange={(e) => set('competitors', input.competitors.map((x, j) => (j === i ? { ...x, [k]: k === 'product' ? e.target.value : e.target.value === '' ? null : Number(e.target.value) } : x)))} />
+                ))}
+                <button type="button" className="link" aria-label="Remove competitor line" onClick={() => set('competitors', input.competitors.filter((_, j) => j !== i))}>✕</button>
+              </div>
+            ))}
+            <button type="button" className="link" onClick={() => set('competitors', [...input.competitors, { competitorId: null, product: '', packSize: null, price: null, qty: null }])}>+ Add competitor line</button>
+
+            <ErrorBox error={error} />
+            <div className="form-actions">
+              {revisions.length ? <button type="button" onClick={() => setMaking(false)}>Cancel</button> : null}
+              <button type="button" className="primary" onClick={save} disabled={busy || !draft.lines.length}>Save and download SPA</button>
+            </div>
+          </> : null}
+        </div>
+      )}
+    </Modal>
+  )
+}

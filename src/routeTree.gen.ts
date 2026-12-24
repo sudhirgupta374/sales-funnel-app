@@ -13,17 +13,20 @@ import { Route as AppRouteImport } from './routes/_app'
 import { Route as LoginRouteImport } from './routes/login'
 import { Route as AppIndexRouteImport } from './routes/_app/index'
 import { Route as AppAdminRouteImport } from './routes/_app/admin'
-import { Route as AppChannelRouteImport } from './routes/_app/channel'
+import { Route as AppMastersRouteImport } from './routes/_app/masters'
 import { Route as AppMeRouteImport } from './routes/_app/me'
 import { Route as AppMustwinRouteImport } from './routes/_app/mustwin'
-import { Route as AppOrdersRouteImport } from './routes/_app/orders'
-import { Route as AppWinlossRouteImport } from './routes/_app/winloss'
-import { Route as AppAccountsIndexRouteImport } from './routes/_app/accounts/index'
-import { Route as AppAccountsIdRouteImport } from './routes/_app/accounts/$id'
-import { Route as AppDealsIndexRouteImport } from './routes/_app/deals/index'
-import { Route as AppDealsIdRouteImport } from './routes/_app/deals/$id'
-import { Route as AppDealsNewRouteImport } from './routes/_app/deals/new'
+import { Route as AppProjectionsRouteImport } from './routes/_app/projections'
+import { Route as AppClosedStageRouteImport } from './routes/_app/closed/$stage'
+import { Route as AppCompaniesKindRouteImport } from './routes/_app/companies/$kind'
+import { Route as AppOihIndexRouteImport } from './routes/_app/oih/index'
+import { Route as AppOihIdRouteImport } from './routes/_app/oih/$id'
+import { Route as AppOpportunitiesIdRouteImport } from './routes/_app/opportunities/$id'
+import { Route as AppProjectsIndexRouteImport } from './routes/_app/projects/index'
+import { Route as AppProjectsNewRouteImport } from './routes/_app/projects/new'
 import { Route as ApiExportWhatRouteImport } from './routes/api/export/$what'
+import { Route as AppProjectsIdIndexRouteImport } from './routes/_app/projects/$id/index'
+import { Route as AppProjectsIdContactsRouteImport } from './routes/_app/projects/$id/contacts'
 
 const AppRoute = AppRouteImport.update({
   id: '/_app',
@@ -44,9 +47,9 @@ const AppAdminRoute = AppAdminRouteImport.update({
   path: '/admin',
   getParentRoute: () => AppRoute,
 } as any)
-const AppChannelRoute = AppChannelRouteImport.update({
-  id: '/channel',
-  path: '/channel',
+const AppMastersRoute = AppMastersRouteImport.update({
+  id: '/masters',
+  path: '/masters',
   getParentRoute: () => AppRoute,
 } as any)
 const AppMeRoute = AppMeRouteImport.update({
@@ -59,39 +62,44 @@ const AppMustwinRoute = AppMustwinRouteImport.update({
   path: '/mustwin',
   getParentRoute: () => AppRoute,
 } as any)
-const AppOrdersRoute = AppOrdersRouteImport.update({
-  id: '/orders',
-  path: '/orders',
+const AppProjectionsRoute = AppProjectionsRouteImport.update({
+  id: '/projections',
+  path: '/projections',
   getParentRoute: () => AppRoute,
 } as any)
-const AppWinlossRoute = AppWinlossRouteImport.update({
-  id: '/winloss',
-  path: '/winloss',
+const AppClosedStageRoute = AppClosedStageRouteImport.update({
+  id: '/closed/$stage',
+  path: '/closed/$stage',
   getParentRoute: () => AppRoute,
 } as any)
-const AppAccountsIndexRoute = AppAccountsIndexRouteImport.update({
-  id: '/accounts/',
-  path: '/accounts/',
+const AppCompaniesKindRoute = AppCompaniesKindRouteImport.update({
+  id: '/companies/$kind',
+  path: '/companies/$kind',
   getParentRoute: () => AppRoute,
 } as any)
-const AppAccountsIdRoute = AppAccountsIdRouteImport.update({
-  id: '/accounts/$id',
-  path: '/accounts/$id',
+const AppOihIndexRoute = AppOihIndexRouteImport.update({
+  id: '/oih/',
+  path: '/oih/',
   getParentRoute: () => AppRoute,
 } as any)
-const AppDealsIndexRoute = AppDealsIndexRouteImport.update({
-  id: '/deals/',
-  path: '/deals/',
+const AppOihIdRoute = AppOihIdRouteImport.update({
+  id: '/oih/$id',
+  path: '/oih/$id',
   getParentRoute: () => AppRoute,
 } as any)
-const AppDealsIdRoute = AppDealsIdRouteImport.update({
-  id: '/deals/$id',
-  path: '/deals/$id',
+const AppOpportunitiesIdRoute = AppOpportunitiesIdRouteImport.update({
+  id: '/opportunities/$id',
+  path: '/opportunities/$id',
   getParentRoute: () => AppRoute,
 } as any)
-const AppDealsNewRoute = AppDealsNewRouteImport.update({
-  id: '/deals/new',
-  path: '/deals/new',
+const AppProjectsIndexRoute = AppProjectsIndexRouteImport.update({
+  id: '/projects/',
+  path: '/projects/',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppProjectsNewRoute = AppProjectsNewRouteImport.update({
+  id: '/projects/new',
+  path: '/projects/new',
   getParentRoute: () => AppRoute,
 } as any)
 const ApiExportWhatRoute = ApiExportWhatRouteImport.update({
@@ -99,56 +107,75 @@ const ApiExportWhatRoute = ApiExportWhatRouteImport.update({
   path: '/api/export/$what',
   getParentRoute: () => rootRouteImport,
 } as any)
+const AppProjectsIdIndexRoute = AppProjectsIdIndexRouteImport.update({
+  id: '/projects/$id/',
+  path: '/projects/$id/',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppProjectsIdContactsRoute = AppProjectsIdContactsRouteImport.update({
+  id: '/projects/$id/contacts',
+  path: '/projects/$id/contacts',
+  getParentRoute: () => AppRoute,
+} as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof AppIndexRoute
   '/login': typeof LoginRoute
   '/admin': typeof AppAdminRoute
-  '/channel': typeof AppChannelRoute
+  '/masters': typeof AppMastersRoute
   '/me': typeof AppMeRoute
   '/mustwin': typeof AppMustwinRoute
-  '/orders': typeof AppOrdersRoute
-  '/winloss': typeof AppWinlossRoute
-  '/accounts/$id': typeof AppAccountsIdRoute
-  '/deals/$id': typeof AppDealsIdRoute
-  '/deals/new': typeof AppDealsNewRoute
+  '/projections': typeof AppProjectionsRoute
+  '/closed/$stage': typeof AppClosedStageRoute
+  '/companies/$kind': typeof AppCompaniesKindRoute
+  '/oih/$id': typeof AppOihIdRoute
+  '/opportunities/$id': typeof AppOpportunitiesIdRoute
+  '/projects/new': typeof AppProjectsNewRoute
   '/api/export/$what': typeof ApiExportWhatRoute
-  '/accounts/': typeof AppAccountsIndexRoute
-  '/deals/': typeof AppDealsIndexRoute
+  '/oih/': typeof AppOihIndexRoute
+  '/projects/': typeof AppProjectsIndexRoute
+  '/projects/$id/contacts': typeof AppProjectsIdContactsRoute
+  '/projects/$id/': typeof AppProjectsIdIndexRoute
 }
 export interface FileRoutesByTo {
   '/login': typeof LoginRoute
   '/admin': typeof AppAdminRoute
-  '/channel': typeof AppChannelRoute
+  '/masters': typeof AppMastersRoute
   '/me': typeof AppMeRoute
   '/mustwin': typeof AppMustwinRoute
-  '/orders': typeof AppOrdersRoute
-  '/winloss': typeof AppWinlossRoute
+  '/projections': typeof AppProjectionsRoute
   '/': typeof AppIndexRoute
-  '/accounts/$id': typeof AppAccountsIdRoute
-  '/deals/$id': typeof AppDealsIdRoute
-  '/deals/new': typeof AppDealsNewRoute
+  '/closed/$stage': typeof AppClosedStageRoute
+  '/companies/$kind': typeof AppCompaniesKindRoute
+  '/oih/$id': typeof AppOihIdRoute
+  '/opportunities/$id': typeof AppOpportunitiesIdRoute
+  '/projects/new': typeof AppProjectsNewRoute
   '/api/export/$what': typeof ApiExportWhatRoute
-  '/accounts': typeof AppAccountsIndexRoute
-  '/deals': typeof AppDealsIndexRoute
+  '/oih': typeof AppOihIndexRoute
+  '/projects': typeof AppProjectsIndexRoute
+  '/projects/$id/contacts': typeof AppProjectsIdContactsRoute
+  '/projects/$id': typeof AppProjectsIdIndexRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/_app': typeof AppRouteWithChildren
   '/login': typeof LoginRoute
   '/_app/admin': typeof AppAdminRoute
-  '/_app/channel': typeof AppChannelRoute
+  '/_app/masters': typeof AppMastersRoute
   '/_app/me': typeof AppMeRoute
   '/_app/mustwin': typeof AppMustwinRoute
-  '/_app/orders': typeof AppOrdersRoute
-  '/_app/winloss': typeof AppWinlossRoute
+  '/_app/projections': typeof AppProjectionsRoute
   '/_app/': typeof AppIndexRoute
-  '/_app/accounts/$id': typeof AppAccountsIdRoute
-  '/_app/deals/$id': typeof AppDealsIdRoute
-  '/_app/deals/new': typeof AppDealsNewRoute
+  '/_app/closed/$stage': typeof AppClosedStageRoute
+  '/_app/companies/$kind': typeof AppCompaniesKindRoute
+  '/_app/oih/$id': typeof AppOihIdRoute
+  '/_app/opportunities/$id': typeof AppOpportunitiesIdRoute
+  '/_app/projects/new': typeof AppProjectsNewRoute
   '/api/export/$what': typeof ApiExportWhatRoute
-  '/_app/accounts/': typeof AppAccountsIndexRoute
-  '/_app/deals/': typeof AppDealsIndexRoute
+  '/_app/oih/': typeof AppOihIndexRoute
+  '/_app/projects/': typeof AppProjectsIndexRoute
+  '/_app/projects/$id/contacts': typeof AppProjectsIdContactsRoute
+  '/_app/projects/$id/': typeof AppProjectsIdIndexRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
@@ -156,50 +183,59 @@ export interface FileRouteTypes {
     | '/'
     | '/login'
     | '/admin'
-    | '/channel'
+    | '/masters'
     | '/me'
     | '/mustwin'
-    | '/orders'
-    | '/winloss'
-    | '/accounts/$id'
-    | '/deals/$id'
-    | '/deals/new'
+    | '/projections'
+    | '/closed/$stage'
+    | '/companies/$kind'
+    | '/oih/$id'
+    | '/opportunities/$id'
+    | '/projects/new'
     | '/api/export/$what'
-    | '/accounts/'
-    | '/deals/'
+    | '/oih/'
+    | '/projects/'
+    | '/projects/$id/contacts'
+    | '/projects/$id/'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/login'
     | '/admin'
-    | '/channel'
+    | '/masters'
     | '/me'
     | '/mustwin'
-    | '/orders'
-    | '/winloss'
+    | '/projections'
     | '/'
-    | '/accounts/$id'
-    | '/deals/$id'
-    | '/deals/new'
+    | '/closed/$stage'
+    | '/companies/$kind'
+    | '/oih/$id'
+    | '/opportunities/$id'
+    | '/projects/new'
     | '/api/export/$what'
-    | '/accounts'
-    | '/deals'
+    | '/oih'
+    | '/projects'
+    | '/projects/$id/contacts'
+    | '/projects/$id'
   id:
     | '__root__'
     | '/_app'
     | '/login'
     | '/_app/admin'
-    | '/_app/channel'
+    | '/_app/masters'
     | '/_app/me'
     | '/_app/mustwin'
-    | '/_app/orders'
-    | '/_app/winloss'
+    | '/_app/projections'
     | '/_app/'
-    | '/_app/accounts/$id'
-    | '/_app/deals/$id'
-    | '/_app/deals/new'
+    | '/_app/closed/$stage'
+    | '/_app/companies/$kind'
+    | '/_app/oih/$id'
+    | '/_app/opportunities/$id'
+    | '/_app/projects/new'
     | '/api/export/$what'
-    | '/_app/accounts/'
-    | '/_app/deals/'
+    | '/_app/oih/'
+    | '/_app/projects/'
+    | '/_app/projects/$id/contacts'
+    | '/_app/projects/$id/'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -238,11 +274,11 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppAdminRouteImport
       parentRoute: typeof AppRoute
     }
-    '/_app/channel': {
-      id: '/_app/channel'
-      path: '/channel'
-      fullPath: '/channel'
-      preLoaderRoute: typeof AppChannelRouteImport
+    '/_app/masters': {
+      id: '/_app/masters'
+      path: '/masters'
+      fullPath: '/masters'
+      preLoaderRoute: typeof AppMastersRouteImport
       parentRoute: typeof AppRoute
     }
     '/_app/me': {
@@ -259,53 +295,60 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppMustwinRouteImport
       parentRoute: typeof AppRoute
     }
-    '/_app/orders': {
-      id: '/_app/orders'
-      path: '/orders'
-      fullPath: '/orders'
-      preLoaderRoute: typeof AppOrdersRouteImport
+    '/_app/projections': {
+      id: '/_app/projections'
+      path: '/projections'
+      fullPath: '/projections'
+      preLoaderRoute: typeof AppProjectionsRouteImport
       parentRoute: typeof AppRoute
     }
-    '/_app/winloss': {
-      id: '/_app/winloss'
-      path: '/winloss'
-      fullPath: '/winloss'
-      preLoaderRoute: typeof AppWinlossRouteImport
+    '/_app/closed/$stage': {
+      id: '/_app/closed/$stage'
+      path: '/closed/$stage'
+      fullPath: '/closed/$stage'
+      preLoaderRoute: typeof AppClosedStageRouteImport
       parentRoute: typeof AppRoute
     }
-    '/_app/accounts/': {
-      id: '/_app/accounts/'
-      path: '/accounts'
-      fullPath: '/accounts/'
-      preLoaderRoute: typeof AppAccountsIndexRouteImport
+    '/_app/companies/$kind': {
+      id: '/_app/companies/$kind'
+      path: '/companies/$kind'
+      fullPath: '/companies/$kind'
+      preLoaderRoute: typeof AppCompaniesKindRouteImport
       parentRoute: typeof AppRoute
     }
-    '/_app/accounts/$id': {
-      id: '/_app/accounts/$id'
-      path: '/accounts/$id'
-      fullPath: '/accounts/$id'
-      preLoaderRoute: typeof AppAccountsIdRouteImport
+    '/_app/oih/': {
+      id: '/_app/oih/'
+      path: '/oih'
+      fullPath: '/oih/'
+      preLoaderRoute: typeof AppOihIndexRouteImport
       parentRoute: typeof AppRoute
     }
-    '/_app/deals/': {
-      id: '/_app/deals/'
-      path: '/deals'
-      fullPath: '/deals/'
-      preLoaderRoute: typeof AppDealsIndexRouteImport
+    '/_app/oih/$id': {
+      id: '/_app/oih/$id'
+      path: '/oih/$id'
+      fullPath: '/oih/$id'
+      preLoaderRoute: typeof AppOihIdRouteImport
       parentRoute: typeof AppRoute
     }
-    '/_app/deals/$id': {
-      id: '/_app/deals/$id'
-      path: '/deals/$id'
-      fullPath: '/deals/$id'
-      preLoaderRoute: typeof AppDealsIdRouteImport
+    '/_app/opportunities/$id': {
+      id: '/_app/opportunities/$id'
+      path: '/opportunities/$id'
+      fullPath: '/opportunities/$id'
+      preLoaderRoute: typeof AppOpportunitiesIdRouteImport
       parentRoute: typeof AppRoute
     }
-    '/_app/deals/new': {
-      id: '/_app/deals/new'
-      path: '/deals/new'
-      fullPath: '/deals/new'
-      preLoaderRoute: typeof AppDealsNewRouteImport
+    '/_app/projects/': {
+      id: '/_app/projects/'
+      path: '/projects'
+      fullPath: '/projects/'
+      preLoaderRoute: typeof AppProjectsIndexRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/projects/new': {
+      id: '/_app/projects/new'
+      path: '/projects/new'
+      fullPath: '/projects/new'
+      preLoaderRoute: typeof AppProjectsNewRouteImport
       parentRoute: typeof AppRoute
     }
     '/api/export/$what': {
@@ -315,37 +358,57 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiExportWhatRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/_app/projects/$id/': {
+      id: '/_app/projects/$id/'
+      path: '/projects/$id'
+      fullPath: '/projects/$id/'
+      preLoaderRoute: typeof AppProjectsIdIndexRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/projects/$id/contacts': {
+      id: '/_app/projects/$id/contacts'
+      path: '/projects/$id/contacts'
+      fullPath: '/projects/$id/contacts'
+      preLoaderRoute: typeof AppProjectsIdContactsRouteImport
+      parentRoute: typeof AppRoute
+    }
   }
 }
 
 interface AppRouteChildren {
   AppAdminRoute: typeof AppAdminRoute
-  AppChannelRoute: typeof AppChannelRoute
+  AppMastersRoute: typeof AppMastersRoute
   AppMeRoute: typeof AppMeRoute
   AppMustwinRoute: typeof AppMustwinRoute
-  AppOrdersRoute: typeof AppOrdersRoute
-  AppWinlossRoute: typeof AppWinlossRoute
+  AppProjectionsRoute: typeof AppProjectionsRoute
   AppIndexRoute: typeof AppIndexRoute
-  AppAccountsIdRoute: typeof AppAccountsIdRoute
-  AppDealsIdRoute: typeof AppDealsIdRoute
-  AppDealsNewRoute: typeof AppDealsNewRoute
-  AppAccountsIndexRoute: typeof AppAccountsIndexRoute
-  AppDealsIndexRoute: typeof AppDealsIndexRoute
+  AppClosedStageRoute: typeof AppClosedStageRoute
+  AppCompaniesKindRoute: typeof AppCompaniesKindRoute
+  AppOihIdRoute: typeof AppOihIdRoute
+  AppOpportunitiesIdRoute: typeof AppOpportunitiesIdRoute
+  AppProjectsNewRoute: typeof AppProjectsNewRoute
+  AppOihIndexRoute: typeof AppOihIndexRoute
+  AppProjectsIndexRoute: typeof AppProjectsIndexRoute
+  AppProjectsIdContactsRoute: typeof AppProjectsIdContactsRoute
+  AppProjectsIdIndexRoute: typeof AppProjectsIdIndexRoute
 }
 
 const AppRouteChildren: AppRouteChildren = {
   AppAdminRoute: AppAdminRoute,
-  AppChannelRoute: AppChannelRoute,
+  AppMastersRoute: AppMastersRoute,
   AppMeRoute: AppMeRoute,
   AppMustwinRoute: AppMustwinRoute,
-  AppOrdersRoute: AppOrdersRoute,
-  AppWinlossRoute: AppWinlossRoute,
+  AppProjectionsRoute: AppProjectionsRoute,
   AppIndexRoute: AppIndexRoute,
-  AppAccountsIdRoute: AppAccountsIdRoute,
-  AppDealsIdRoute: AppDealsIdRoute,
-  AppDealsNewRoute: AppDealsNewRoute,
-  AppAccountsIndexRoute: AppAccountsIndexRoute,
-  AppDealsIndexRoute: AppDealsIndexRoute,
+  AppClosedStageRoute: AppClosedStageRoute,
+  AppCompaniesKindRoute: AppCompaniesKindRoute,
+  AppOihIdRoute: AppOihIdRoute,
+  AppOpportunitiesIdRoute: AppOpportunitiesIdRoute,
+  AppProjectsNewRoute: AppProjectsNewRoute,
+  AppOihIndexRoute: AppOihIndexRoute,
+  AppProjectsIndexRoute: AppProjectsIndexRoute,
+  AppProjectsIdContactsRoute: AppProjectsIdContactsRoute,
+  AppProjectsIdIndexRoute: AppProjectsIdIndexRoute,
 }
 
 const AppRouteWithChildren = AppRoute._addFileChildren(AppRouteChildren)

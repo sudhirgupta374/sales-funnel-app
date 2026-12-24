@@ -1,160 +1,737 @@
-import { beforeAll, describe, expect, test } from 'vitest'
+import { afterAll, beforeAll, describe, expect, test, vi } from 'vitest'
 import { testDb } from './testdb.ts'
 import type { DB } from '../src/server/db.ts'
 import type { PublicUser } from '../src/server/schema.ts'
 import * as svc from '../src/server/services.ts'
-
-const today = new Date(2026, 11, 13) // Dec 2026; FY (April start) begins 2026-04
+import { categoryFor, linePacks, lineQty, lineValueL } from '../src/lib/masters.ts'
+import { normalizeName, similarity } from '../src/lib/similar.ts'
 
 let db: DB
 let admin: PublicUser
+let manager: PublicUser
 let sales: PublicUser
 let sales2: PublicUser
-let dealId: number
+let m: Awaited<ReturnType<typeof svc.listMasters>>
+const id = (kind: string, name: string) => {
+  const row = m.find((x) => x.kind === kind && x.name.toLowerCase() === name.toLowerCase())
+  if (!row) throw new Error(`no ${kind} ${name}`)
+  return row.id
+}
+let accountId: number
+let projectId: number
+let oppId: number
+/** MYK position / won-lost against / competitor position, required when winning or losing */
+const VS = { ourPosition: 'L1', against: 'unknown', competitorPosition: 'Not known', quotationValueL: 25 }
 
 beforeAll(async () => { db = await testDb() })
 
-describe('sales funnel services', () => {
-  test('first-run setup creates the admin once and seeds the catalogue', async () => {
+describe('reference data and users', () => {
+  test('first-run setup creates the admin once; masters and the 690 SKUs are seeded', async () => {
     const r = await svc.setup(db, { name: 'Admin', email: 'Admin@Example.com', password: 'secret123', cluster: 'MUMBAI' })
     admin = r.user
     expect(admin.role).toBe('admin')
-    expect(admin.email).toBe('admin@example.com')
     await expect(svc.setup(db, { name: 'X', email: 'x@example.com', password: 'secret123' })).rejects.toThrow(/already done/)
     const meta = await svc.getMeta(db, admin)
-    expect(meta.products.length).toBe(288)
-    expect(await svc.userForToken(db, r.token)).toMatchObject({ id: admin.id })
+    m = meta.masters
+    expect(meta.products.length).toBe(690)
+    expect(m.filter((x) => x.kind === 'projectCategory').map((x) => x.name)).toEqual(['Mid-size', 'Large', 'Mega', 'Ultra mega'])
+    expect(m.filter((x) => x.kind === 'salesStatus' && x.locked).map((x) => x.name)).toEqual(['In-process', 'Won', 'Lost', 'Dropped'])
+    // Product segment comes from the family (Category 1)
+    const sealant = meta.products.find((p) => p.name === 'SealArm EMS:-5Kgs')!
+    const family = m.find((x) => x.id === sealant.familyId)!
+    expect(family.name).toBe('Building joints & sealants')
+    expect(m.find((x) => x.id === family.parentId)!.name).toBe('Waterproofing')
+    // Tidy names: masters in sentence case, short forms kept
+    expect(m.filter((x) => x.kind === 'subSegment').map((x) => x.name)).toEqual(expect.arrayContaining(['IT park', 'F&B', 'Road & bridges']))
+    expect(m.filter((x) => x.kind === 'lostReason').map((x) => x.name)).toEqual(expect.arrayContaining(['PA/PBA selection', 'Partial award']))
   })
 
-  test('admin adds salespeople who can sign in; others cannot add users', async () => {
-    sales = await svc.createUser(db, admin, { name: 'Satilal', email: 'sati@example.com', password: 'password1', cluster: 'MUMBAI', territory: 'CS_Navi Mumbai' })
-    sales2 = await svc.createUser(db, admin, { name: 'Vinayak', email: 'vin@example.com', password: 'password2', cluster: 'MUMBAI', territory: 'CS_Central Mumbai' })
-    await expect(svc.login(db, 'sati@example.com', 'wrong')).rejects.toThrow(/Wrong email/)
-    const ok = await svc.login(db, 'SATI@example.com', 'password1')
-    expect(ok.user.id).toBe(sales.id)
+  test('admin adds the team', async () => {
+    manager = await svc.createUser(db, admin, { name: 'Priya', email: 'priya@example.com', password: 'password1', role: 'manager', cluster: 'MUMBAI' })
+    sales = await svc.createUser(db, admin, { name: 'Satilal', email: 'sati@example.com', password: 'password1', cluster: 'MUMBAI' })
+    sales2 = await svc.createUser(db, admin, { name: 'Vinayak', email: 'vin@example.com', password: 'password2', cluster: 'MUMBAI' })
     await expect(svc.createUser(db, sales, { name: 'X', email: 'y@example.com', password: 'password1' })).rejects.toThrow(/Not allowed/)
-    await expect(svc.createUser(db, admin, { name: 'Dup', email: 'VIN@example.com', password: 'password1' })).rejects.toThrow(/already in use/)
+    expect((await svc.login(db, 'SATI@example.com', 'password1')).user.id).toBe(sales.id)
+  })
+})
+
+describe('calculations', () => {
+  test('project category from cost ranges (from inclusive, to exclusive)', () => {
+    const r = m.filter((x) => x.kind === 'projectCategory')
+    expect(categoryFor(19.99, r)).toBeNull()
+    expect(categoryFor(20, r)!.name).toBe('Mid-size')
+    expect(categoryFor(100, r)!.name).toBe('Large')
+    expect(categoryFor(2000, r)!.name).toBe('Mega')
+    expect(categoryFor(10000, r)!.name).toBe('Ultra mega')
   })
 
-  test('deal validation and creation', async () => {
-    await expect(svc.createDeal(db, sales, { clientName: 'STT' })).rejects.toThrow(/required/)
-    await expect(svc.createDeal(db, sales, { projectName: 'X', businessSegment: 'BUILDINGS', subSegment: 'METRO' })).rejects.toThrow(/Sub-segment/)
-    await expect(svc.createDeal(db, sales, { projectName: 'X', probability: 3 })).rejects.toThrow(/probability/)
-    const d = await svc.createDeal(db, sales, {
-      projectName: 'STT DC 2', clientName: 'STT', businessSegment: 'BUILDINGS', subSegment: 'DATA CENTRE',
-      productSegment: 'FLOORING', materialValueL: 150, expectedConv: '2026-12', probability: 0.7,
-      specStatus: 'CLASS1', projectCategory: 'MEGA', projectCostCr: 650, ownerId: sales2.id,
-    }, today)
-    expect(d.ownerId).toBe(sales.id) // salespeople cannot assign deals to someone else
-    expect(d.salesStatus).toBe('IN-PROCESS')
-    dealId = d.id
-    await svc.createDeal(db, sales, { projectName: 'Sify ESR', businessSegment: 'BUILDINGS', productSegment: 'WATERPROOFING', materialValueL: 22.5, expectedConv: '2027-02' }, today)
-    await svc.createDeal(db, sales2, { projectName: 'Lodha Worli', businessSegment: 'BUILDINGS', productSegment: 'WATERPROOFING', materialValueL: 40, expectedConv: '2026-10' }, today)
+  test('line value = area qty × consumption × rate ÷ 1,00,000', () => {
+    expect(lineValueL(10000, 2, 99)).toBeCloseTo(19.8)
+    // Quantities round up to whole packs: 1,000 Kg in 4.5 Kg packs = 223 packs = 1,003.5 Kg
+    expect([linePacks(1000, 1, 4.5), lineQty(1000, 1, 4.5), +lineValueL(1000, 1, 100, 4.5).toFixed(4)]).toEqual([223, 1003.5, 1.0035])
   })
 
-  test('salespeople only see their own deals; managers see all', async () => {
-    expect(await svc.listDeals(db, sales)).toHaveLength(2)
-    expect(await svc.listDeals(db, sales2)).toHaveLength(1)
-    await expect(svc.getDeal(db, sales2, dealId)).rejects.toThrow(/not found/)
-    await expect(svc.updateDeal(db, sales2, dealId, { materialValueL: 1 })).rejects.toThrow(/not found/)
-    expect(await svc.listDeals(db, admin)).toHaveLength(3)
-    expect(await svc.listDeals(db, admin, { q: 'sify' })).toHaveLength(1)
-    expect(await svc.listDeals(db, admin, { q: '100%' })).toHaveLength(0)
-    expect(await svc.listDeals(db, admin, { owner: sales2.id })).toHaveLength(1)
+  test('name similarity ignores case, punctuation and company suffixes', () => {
+    expect(normalizeName('Lodha Developers Pvt. Ltd.')).toBe('lodha developers')
+    expect(similarity('Lodha Developers Pvt Ltd', 'LODHA DEVELOPERS LIMITED')).toBe(1)
+    expect(similarity('Shapoorji Pallonji', 'Shapoorji Palonji')).toBeGreaterThanOrEqual(0.9)
+    expect(similarity('Godrej Properties', 'Oberoi Realty')).toBeLessThan(0.9)
+  })
+})
+
+describe('masters', () => {
+  test('salespeople add companies after a duplicate check; only admins edit them', async () => {
+    const acc = await svc.createCompany(db, sales, 'account', { name: 'Lodha Developers Pvt Ltd', city: 'Mumbai' })
+    accountId = acc.id
+    await expect(svc.createCompany(db, sales2, 'account', { name: 'LODHA DEVELOPERS LIMITED' })).rejects.toThrow(/Similar accounts already exist: Lodha Developers Pvt Ltd/)
+    expect(await svc.similarCompanies(db, 'account', 'Lodha Developers')).toHaveLength(1)
+    // Same name in another directory is fine, and "create anyway" is allowed
+    await expect(svc.createCompany(db, sales2, 'consultant', { name: 'Lodha Developers' })).rejects.toThrow(/at least one consultant role/)
+    await svc.createCompany(db, sales2, 'consultant', { name: 'Lodha Developers', roleIds: String(id('consultantRole', 'Architect')) })
+    await svc.createCompany(db, sales2, 'account', { name: 'Lodha Developers Ltd' }, true)
+    await expect(svc.updateCompany(db, sales, accountId, { city: 'Thane' })).rejects.toThrow(/Not allowed/)
+    const updated = await svc.updateCompany(db, admin, accountId, { city: 'Thane' })
+    expect(updated.city).toBe('Thane')
   })
 
-  test('dashboard funnel numbers', async () => {
-    const d = await svc.getDashboard(db, admin, {}, today)
-    const row = d.funnel.rows.find((r) => r.person.id === sales.id)!
-    expect(row.cells.TOTAL).toEqual({ nos: 2, value: 172.5 })
-    expect(row.cells.FLOORING).toEqual({ nos: 1, value: 150 })
-    expect(row.cells['THIS MTH CONV']).toEqual({ nos: 1, value: 150 })
-    expect(row.cells['3 MTHS CONV']).toEqual({ nos: 2, value: 172.5 })
-    expect(row.cells.SPECIFIED).toEqual({ nos: 1, value: 150 })
-    expect(d.funnel.total.TOTAL).toEqual({ nos: 3, value: 212.5 })
-    expect(d.overdue).toEqual({ nos: 1, value: 40 })
-    expect(d.topProjects[0].projectName).toBe('STT DC 2')
-    const own = await svc.getDashboard(db, sales, {}, today)
-    expect(own.funnel.rows).toHaveLength(1)
-    expect(own.funnel.total.TOTAL.nos).toBe(2)
+  test('anyone can add contacts; only admins delete them', async () => {
+    const c = await svc.saveContact(db, sales, accountId, null, { name: 'Rahul Mehta', designation: 'Purchase manager', phone: '98200 00000' })
+    await svc.saveContact(db, sales2, accountId, c.id, { phone: '98200 11111' })
+    await expect(svc.deleteContact(db, sales, c.id)).rejects.toThrow(/Not allowed/)
+    expect((await svc.getCompany(db, accountId)).contacts[0].phone).toBe('98200 11111')
   })
 
-  test('must-win list is capped per cluster and only for open deals', async () => {
-    for (let i = 0; i < 10; i++) await svc.createDeal(db, sales2, { projectName: `MW ${i}`, mustWin: true }, today)
-    await expect(svc.updateDeal(db, sales, dealId, { mustWin: true })).rejects.toThrow(/must-win list already has 10/)
-    const [first] = await svc.listDeals(db, sales2, { q: 'MW 0' })
-    const lost = await svc.updateDeal(db, sales2, first.id, { salesStatus: 'LOST', reason1: 'PRICE FACTOR' }, today)
-    expect(lost.mustWin).toBe(false)
-    expect((await svc.updateDeal(db, sales, dealId, { mustWin: true, supportRequired: 'Pricing' })).mustWin).toBe(true)
+  test('admin-only masters; locked sales statuses can’t change; new statuses are always Open', async () => {
+    await expect(svc.saveMasterItem(db, sales, 'competitor', null, { name: 'Fosroc' })).rejects.toThrow(/Not allowed/)
+    await svc.saveMasterItem(db, admin, 'competitor', null, { name: 'Fosroc' })
+    await svc.saveMasterItem(db, admin, 'competitor', null, { name: 'Sika' })
+    await expect(svc.saveMasterItem(db, admin, 'competitor', null, { name: 'fosroc' })).rejects.toThrow(/already exists/)
+    await expect(svc.saveMasterItem(db, admin, 'salesStatus', id('salesStatus', 'WON'), { name: 'CONVERTED' })).rejects.toThrow(/fixed entry/)
+    await expect(svc.setMasterActive(db, admin, id('salesStatus', 'LOST'), false)).rejects.toThrow(/fixed entry/)
+    const s = await svc.saveMasterItem(db, admin, 'salesStatus', null, { name: 'TECHNICAL APPROVAL', tag: 'won' })
+    expect(s.tag).toBe('open')
+    await expect(svc.saveMasterItem(db, admin, 'subSegment', null, { name: 'MALLS' })).rejects.toThrow(/Choose the business segment/)
+    await svc.saveMasterItem(db, admin, 'subSegment', null, { name: 'MALLS', parentId: id('businessSegment', 'BUILDINGS') })
+    const history = await svc.listAudit(db, admin)
+    expect(history.some((h) => h.label === 'competitor: Fosroc' && h.action === 'created')).toBe(true)
+    expect(history.some((h) => h.entity === 'company' && h.action === 'updated')).toBe(true)
+    m = await svc.listMasters(db)
   })
 
-  test('losing a deal needs a reason and feeds loss analysis', async () => {
-    const [sify] = await svc.listDeals(db, sales, { q: 'Sify' })
-    await expect(svc.updateDeal(db, sales, sify.id, { salesStatus: 'LOST' })).rejects.toThrow(/main reason/)
-    const r = await svc.updateDeal(db, sales, sify.id, { salesStatus: 'LOST', reason1: 'SPECIFICATION', wonLostAgainst: 'Sika' }, today)
-    expect(r.outcomeMonth).toBe('2026-12')
-    const d = await svc.getDashboard(db, admin, {}, today)
-    const row = d.loss.rows.find((x) => x.person.id === sales.id)!
-    expect(row.cells['YTD LOSS']).toEqual({ nos: 1, value: 22.5 })
-    expect(row.cells['ON SPECS']).toEqual({ nos: 1, value: 22.5 })
-    const wl = await svc.getWinLoss(db, admin, {}, today)
-    expect(wl.lost.nos).toBe(2)
-    expect(wl.lostAgainst[0].name).toBe('Sika')
-    const detail = await svc.getDeal(db, sales, sify.id)
-    expect(detail.activity.some((a) => a.note.includes('IN-PROCESS → LOST'))).toBe(true)
+  test('products: admin edits; area units are not product units', async () => {
+    await expect(svc.saveProduct(db, admin, null, { name: 'Test', packSize: 1, unitId: id('unit', 'rmt'), rate: 10, familyId: id('productFamily', 'Industrial Flooring') }))
+      .rejects.toThrow(/area unit/)
+    const p = await svc.saveProduct(db, admin, null, { name: 'Test Coat', packSize: 4, unitId: id('unit', 'Kg'), rate: 100, familyId: id('productFamily', 'Industrial Flooring') })
+    await expect(svc.saveProduct(db, sales, p.id, { rate: 1 })).rejects.toThrow(/Not allowed/)
+    expect((await svc.saveProduct(db, admin, p.id, { rate: 120 })).rate).toBe(120)
+  })
+})
+
+describe('projects', () => {
+  const base = () => ({ name: 'Lodha World Towers', accountId, costCr: 1500, businessSegmentId: id('businessSegment', 'BUILDINGS'), subSegmentId: id('subSegment', 'RESIDENTIAL'), projectTypeId: id('projectType', 'PRIVATE') })
+
+  test('create: required fields, minimum cost ₹20 Cr, sub-segment must match the segment', async () => {
+    await expect(svc.createProject(db, sales, { ...base(), costCr: 12 })).rejects.toThrow(/at least ₹20 Cr/)
+    await expect(svc.createProject(db, sales, { ...base(), accountId: '' })).rejects.toThrow(/Account is required/)
+    await expect(svc.createProject(db, sales, { ...base(), projectTypeId: '' })).rejects.toThrow(/Project type is required/)
+    await expect(svc.createProject(db, sales, { ...base(), subSegmentId: undefined })).rejects.toThrow(/Business sub-segment is required/)
+    await expect(svc.createProject(db, sales, { ...base(), subSegmentId: id('subSegment', 'METRO') })).rejects.toThrow(/does not belong/)
+    projectId = (await svc.createProject(db, sales, base())).id
+    const p = await svc.getProject(db, sales, projectId)
+    expect(p.categoryName).toBe('Large')
+    expect(p.ownerId).toBe(sales.id)
   })
 
-  test('orders in hand: only on won deals, values computed', async () => {
-    await expect(svc.createOrder(db, sales, { dealId, materialQty: 10 })).rejects.toThrow(/won deals/)
-    const won = await svc.updateDeal(db, sales, dealId, { salesStatus: 'WON', reason1: 'SUPERIOR PRODUCT' }, today)
-    expect(won.mustWin).toBe(false)
-    await expect(svc.createOrder(db, sales, { dealId, materialQty: 10, billedQty: 20 })).rejects.toThrow(/Billed quantity/)
-    const o = await svc.createOrder(db, sales, {
-      dealId, materialQty: 6500, materialUnit: 'KGS', pricePerUnit: 2380, billedQty: 1800, cyProjQty: 4000, next3ProjQty: 2500,
+  test('duplicate project names are checked across all owners, showing only name and owner', async () => {
+    await expect(svc.createProject(db, sales2, { ...base(), name: 'LODHA WORLD TOWERS' })).rejects.toThrow(/Lodha World Towers \(Satilal\)/)
+    expect(await svc.similarProjects(db, 'Lodha World Tower')).toEqual([{ name: 'Lodha World Towers', ownerName: 'Satilal' }])
+    const other = await svc.createProject(db, sales2, { ...base(), name: 'Lodha World Towers B', allowDuplicate: true })
+    await expect(svc.getProject(db, sales, other.id)).rejects.toThrow(/not found/)
+  })
+
+  test('category follows the cost ranges when an admin changes them', async () => {
+    const large = id('projectCategory', 'Large')
+    await svc.saveMasterItem(db, admin, 'projectCategory', large, { minValue: 100, maxValue: 1000 })
+    await svc.saveMasterItem(db, admin, 'projectCategory', id('projectCategory', 'Mega'), { minValue: 1000, maxValue: 10000 })
+    expect((await svc.getProject(db, sales, projectId)).categoryName).toBe('Mega')
+    await svc.saveMasterItem(db, admin, 'projectCategory', large, { minValue: 100, maxValue: 2000 })
+    await svc.saveMasterItem(db, admin, 'projectCategory', id('projectCategory', 'Mega'), { minValue: 2000, maxValue: 10000 })
+    expect((await svc.getProject(db, sales, projectId)).categoryName).toBe('Large')
+  })
+
+  test('salespeople see their own projects; managers see all and can reassign', async () => {
+    expect((await svc.listProjects(db, sales)).map((p) => p.name)).toEqual(['Lodha World Towers'])
+    expect((await svc.listProjects(db, manager)).length).toBe(2)
+    await svc.updateProject(db, sales, projectId, { ownerId: sales2.id }) // ignored for salespeople
+    expect((await svc.getProject(db, sales, projectId)).ownerId).toBe(sales.id)
+    await expect(svc.deleteProject(db, sales, projectId)).rejects.toThrow(/Not allowed/)
+  })
+})
+
+describe('opportunities, areas and product lines', () => {
+  test('a new opportunity starts open and needs a conversion month', async () => {
+    await expect(svc.createOpportunity(db, sales, projectId, { name: 'Basement waterproofing' })).rejects.toThrow(/conversion month/)
+    await expect(svc.createOpportunity(db, sales, projectId, { name: 'X', salesStatusId: id('salesStatus', 'WON'), ...VS, expectedConv: '2027-01' })).rejects.toThrow(/open status/)
+    oppId = (await svc.createOpportunity(db, sales, projectId, {
+      name: 'Basement waterproofing', expectedConv: '2027-02', competitorIds: `${id('competitor', 'Fosroc')},${id('competitor', 'Sika')}`,
+    })).id
+    const o = await svc.getOpportunity(db, sales, oppId)
+    expect(m.find((x) => x.id === o.salesStatusId)!.name).toBe('In-process')
+    expect(o.specHandled).toBe(false)
+    expect(o.competitorIds).toHaveLength(2)
+  })
+
+  test('areas and product lines: qty = area × consumption, value in lakhs, rate defaults to the master', async () => {
+    const meta = await svc.getMeta(db, sales)
+    const twoCP = meta.products.find((p) => p.name === 'AquaArm 2C-P:-25Kgs')!
+    const primer = meta.products.find((p) => p.name === 'AquaArm 1K:-25Kgs')!
+    const area = { areaId: id('applicationArea', 'WET AREAS'), qty: 10000, unitId: id('unit', 'm²') }
+    await expect(svc.saveAreas(db, sales, oppId, [{ ...area, unitId: id('unit', 'Kg'), lines: [] }])).rejects.toThrow(/area unit/)
+    await expect(svc.saveAreas(db, sales, oppId, [{ ...area, lines: [{ productId: twoCP.id, consumption: 0, rate: null }] }])).rejects.toThrow(/consumption/)
+    const o = await svc.saveAreas(db, sales, oppId, [{ ...area, lines: [
+      { productId: twoCP.id, consumption: 2, rate: null },
+      { productId: primer.id, consumption: 0.2, rate: 250 },
+    ] }])
+    expect([o.areas[0].lines[0].rate, o.areas[0].lines[0].packSize]).toEqual([99, 25])
+    expect(o.valueL).toBeCloseTo(19.8 + 5)
+    const list = await svc.listProjects(db, sales)
+    expect(list[0].openValueL).toBeCloseTo(24.8)
+    expect(list[0].productSegmentIds).toEqual([id('productSegment', 'WATERPROOFING')])
+    expect((await svc.listProjects(db, sales, { productSegment: id('productSegment', 'FLOORING') })).length).toBe(0)
+    const p = await svc.getProject(db, sales, projectId)
+    expect(p.activity.some((a) => /Material value ₹0.00 L → ₹24.80 L/.test(a.note))).toBe(true)
+  })
+
+  test('must-win: needs an open opportunity, max 10 per cluster, drops off when nothing is open', async () => {
+    const empty = await svc.createProject(db, sales, { name: 'Oberoi Sky City', accountId, costCr: 400, businessSegmentId: id('businessSegment', 'BUILDINGS'), subSegmentId: id('subSegment', 'COMMERCIAL'), projectTypeId: id('projectType', 'PRIVATE') })
+    await expect(svc.updateProject(db, sales, empty.id, { mustWin: true })).rejects.toThrow(/open opportunity/)
+    await svc.updateProject(db, sales, projectId, { mustWin: true })
+    expect((await svc.getProject(db, sales, projectId)).mustWin).toBe(true)
+  })
+
+  test('closing: LOST needs a reason, DROPPED a remark; closed status changes need a why; details are manager-only', async () => {
+    const lost = id('salesStatus', 'LOST')
+    await expect(svc.updateOpportunity(db, sales, oppId, { salesStatusId: lost, ...VS })).rejects.toThrow(/reason/)
+    // MYK position, won / lost against and the competitor's position are required (Not known allowed)
+    // The quotation value is required when it is won or lost
+    await expect(svc.updateOpportunity(db, sales, oppId, { salesStatusId: lost, lostReasonId: id('lostReason', 'PRICE FACTOR') })).rejects.toThrow(/quotation value/)
+    const lostBase = { salesStatusId: lost, lostReasonId: id('lostReason', 'PRICE FACTOR'), quotationValueL: 40 }
+    await expect(svc.updateOpportunity(db, sales, oppId, lostBase)).rejects.toThrow(/MYK position/)
+    await expect(svc.updateOpportunity(db, sales, oppId, { ...lostBase, ourPosition: 'L1' })).rejects.toThrow(/lost against/)
+    await expect(svc.updateOpportunity(db, sales, oppId, { ...lostBase, ourPosition: 'L1', against: 'unknown' })).rejects.toThrow(/competitor’s position/)
+    await expect(svc.updateOpportunity(db, sales, oppId, { salesStatusId: id('salesStatus', 'DROPPED') })).rejects.toThrow(/remark/)
+    const won = { salesStatusId: id('salesStatus', 'WON'), ...VS }
+    await expect(svc.updateOpportunity(db, sales, oppId, won)).rejects.toThrow(/main reason for the win/)
+    // "Partial award" is a loss-only reason
+    await expect(svc.updateOpportunity(db, sales, oppId, { ...won, winReasonId: id('lostReason', 'Partial award') })).rejects.toThrow(/loss reason, not a win reason/)
+    Object.assign(won, { winReasonId: id('lostReason', 'Specification') })
+    await expect(svc.updateOpportunity(db, sales, oppId, won)).rejects.toThrow(/duration/)
+    await expect(svc.updateOpportunity(db, sales, oppId, { ...won, durationMonths: 6, execStart: '2027-01' })).rejects.toThrow(/tripartite/)
+    await svc.updateOpportunity(db, sales, oppId, { ...won, durationMonths: 6, execStart: '2027-01', tripartite: 'yes', techService: 'no' }, new Date(2026, 11, 19))
+    const wonO = await svc.getOpportunity(db, sales, oppId)
+    expect([wonO.durationMonths, wonO.execStart, wonO.tripartite, wonO.techService]).toEqual([6, '2027-01', true, true]) // tripartite forces tech service
+    const o = await svc.getOpportunity(db, sales, oppId)
+    expect(o.stage).toBe('won')
+    expect(o.outcomeMonth).toBe('2026-12')
+    // Must-win switched off: no open opportunity left
+    const p = await svc.getProject(db, sales, projectId)
+    expect(p.mustWin).toBe(false)
+    expect(p.activity.some((a) => /no open opportunity left/.test(a.note))).toBe(true)
+    // Closed: areas locked; details only for managers
+    await expect(svc.updateOpportunity(db, sales, oppId, { remarks: 'x' })).rejects.toThrow(/only a manager/)
+    expect(wonO.wonValueL).toBeCloseTo(24.8) // value at award, fixed
+    // A won opportunity's scope can still change (needs a reason); the value at award stays as it was
+    const wonAreas = wonO.areas.map((a) => ({ areaId: a.areaId, qty: a.qty, unitId: a.unitId,
+      lines: a.lines.map((l) => ({ productId: l.productId, consumption: l.consumption, rate: l.rate })) }))
+    await expect(svc.saveAreas(db, sales, oppId, wonAreas)).rejects.toThrow(/reason for changing the scope/)
+    const bigger = await svc.saveAreas(db, sales, oppId, [{ ...wonAreas[0], qty: wonAreas[0].qty * 2 }], 'Client added the podium')
+    expect([bigger.valueL.toFixed(3), bigger.wonValueL?.toFixed(3)]).toEqual(['49.600', '24.800'])
+    expect(bigger.activity[0].note).toMatch(/Won scope changed ₹24.80 L → ₹49.60 L. Why: Client added the podium/)
+    await svc.saveAreas(db, sales, oppId, wonAreas, 'Back to the original scope')
+    await svc.updateOpportunity(db, manager, oppId, { remarks: 'Fixed by manager' })
+    // WON → LOST directly by the salesperson, with a reason for the change
+    expect(wonO.winReasonId).toBe(id('lostReason', 'Specification'))
+    const winOnly = await svc.saveMasterItem(db, admin, 'lostReason', null, { name: 'Technical demo', tag: 'win' })
+    await expect(svc.updateOpportunity(db, sales, oppId, { salesStatusId: lost, ...VS, lostReasonId: winOnly.id, changeReason: 'x' })).rejects.toThrow(/win reason, not a loss reason/)
+    const toLost = { salesStatusId: lost, ...VS, lostReasonId: id('lostReason', 'PRICE FACTOR'), outcomeMonth: '2027-01' }
+    await expect(svc.updateOpportunity(db, sales, oppId, toLost)).rejects.toThrow(/reason for changing/)
+    await svc.updateOpportunity(db, sales, oppId, { ...toLost, changeReason: 'Client cancelled the order' })
+    const lostO = await svc.getOpportunity(db, sales, oppId)
+    expect([lostO.stage, lostO.outcomeMonth, lostO.tripartite, lostO.durationMonths, lostO.wonValueL, lostO.winReasonId]).toEqual(['lost', '2027-01', null, null, null, null])
+    await expect(svc.saveAreas(db, sales, oppId, [], 'x')).rejects.toThrow(/lost; its application areas/)
+    expect(lostO.activity[0].note).toMatch(/Won → Lost.*Price factor.*Why: Client cancelled the order/)
+    expect(await svc.listClosedOpportunities(db, sales, 'won')).toEqual([])
+    const lostList = await svc.listClosedOpportunities(db, manager, 'lost')
+    expect(lostList.map((x) => x.name)).toEqual(['Basement waterproofing'])
+    expect(lostList[0].valueL).toBeCloseTo(24.8)
+    // Reopened by the salesperson (needs a month and a why); closing fields are cleared
+    await svc.updateOpportunity(db, sales, oppId, { salesStatusId: id('salesStatus', 'QUOTED'), expectedConv: '2027-03', changeReason: 'Client re-tendered' })
+    const re = await svc.getOpportunity(db, sales, oppId)
+    expect([re.stage, re.lostReasonId, re.outcomeMonth]).toEqual(['open', null, ''])
+    // Then won
+    await svc.updateOpportunity(db, sales, oppId, { salesStatusId: id('salesStatus', 'WON'), ...VS, winReasonId: id('lostReason', 'Brand pull'), durationMonths: 4, execStart: '2027-04', tripartite: 'no', techService: 'yes' }, new Date(2027, 2, 5))
+    expect((await svc.listClosedOpportunities(db, sales, 'won'))[0].outcomeMonth).toBe('2027-03')
+    // Opportunity notes appear on the opportunity and on the project
+    await svc.addNote(db, sales, projectId, 'Met the PMC', oppId)
+    expect((await svc.getOpportunity(db, sales, oppId)).activity[0].note).toBe('Met the PMC')
+    expect((await svc.getProject(db, sales, projectId)).activity[0]).toMatchObject({ note: 'Met the PMC', opportunityName: 'Basement waterproofing' })
+  })
+
+  test('application areas carry an admin-editable default unit', async () => {
+    const raft = id('applicationArea', 'RAFT')
+    const meta = await svc.getMeta(db, sales)
+    expect(meta.masters.find((m) => m.id === raft)?.unitId).toBe(id('unit', 'm²'))
+    const joint = await svc.saveMasterItem(db, admin, 'applicationArea', null, { name: 'EXPANSION JOINT', unitId: id('unit', 'rmt') })
+    expect(joint.unitId).toBe(id('unit', 'rmt'))
+    await expect(svc.saveMasterItem(db, admin, 'applicationArea', joint.id, { unitId: id('unit', 'Kg') })).rejects.toThrow(/area unit/)
+    await expect(svc.saveMasterItem(db, sales, 'applicationArea', null, { name: 'PLINTH' })).rejects.toThrow()
+  })
+
+  test('partial award: the rest stays open, is lost, or is discarded; a lower rate alone leaves no balance', async () => {
+    const meta = await svc.getMeta(db, sales)
+    const A = meta.products.find((p) => p.name === 'AquaArm 2C-P:-25Kgs')!.id
+    const B = meta.products.find((p) => p.name === 'AquaArm 1K:-25Kgs')!.id
+    const sqm = id('unit', 'm²'), raft = id('applicationArea', 'RAFT'), terrace = id('applicationArea', 'TERRACE')
+    const mk = async (name: string) => {
+      const { id: oid } = await svc.createOpportunity(db, sales, projectId, { name, expectedConv: '2027-05', specHandled: 'yes' })
+      await svc.saveAreas(db, sales, oid, [
+        { areaId: raft, qty: 1000, unitId: sqm, lines: [{ productId: A, consumption: 2, rate: 100 }, { productId: B, consumption: 1, rate: 50 }] },
+        { areaId: terrace, qty: 500, unitId: sqm, lines: [{ productId: A, consumption: 1, rate: 100 }] },
+      ])
+      return svc.getOpportunity(db, sales, oid) // 2.5 L + 0.5 L = 3.0 L
+    }
+    const input = { salesStatusId: id('salesStatus', 'WON'), ...VS, winReasonId: id('lostReason', 'Price factor'), durationMonths: 3, execStart: '2027-06', tripartite: 'no', techService: 'no' }
+    // Awarded: raft 600 m² with product A only (at a lower rate); terrace not awarded.
+    const award = (o: Awaited<ReturnType<typeof mk>>) => [{ srcAreaId: o.areas[0].id, areaId: raft, qty: 600, unitId: sqm,
+      lines: [{ srcLineId: o.areas[0].lines[0].id, productId: A, consumption: 2, rate: 90 }] }]
+
+    // 1. Rest kept open as a new opportunity
+    const o1 = await mk('Partial A')
+    expect(o1.specHandled).toBe(true)
+    await expect(svc.winOpportunity(db, sales, o1.id, { input, areas: award(o1) })).rejects.toThrow(/choose what happens/)
+    await expect(svc.winOpportunity(db, sales, o1.id, { input, areas: award(o1), balance: 'open' })).rejects.toThrow(/conversion month/)
+    const r1 = await svc.winOpportunity(db, sales, o1.id, { input, areas: award(o1), balance: 'open', balanceConv: '2027-08' })
+    expect(r1.wonValue).toBeCloseTo(1.08)
+    expect(r1.balanceValue).toBeCloseTo(1.8) // raft 400 m² (A+B) 1.0 L + primer B over the awarded 600 m² 0.3 L + terrace 0.5 L
+    const won1 = await svc.getOpportunity(db, sales, o1.id)
+    expect([won1.stage, won1.valueL.toFixed(2), won1.wonValueL?.toFixed(2)]).toEqual(['won', '1.08', '1.08'])
+    const bal1 = await svc.getOpportunity(db, sales, r1.balanceId!)
+    expect([bal1.name, bal1.stage, bal1.expectedConv, bal1.valueL.toFixed(2), bal1.specHandled, bal1.balanceOfId])
+      .toEqual(['Partial A – balance', 'open', '2027-08', '1.80', true, o1.id])
+    expect(bal1.areas.map((a) => [a.qty, a.lines.length])).toEqual([[400, 2], [600, 1], [500, 1]])
+
+    // 2. Rest lost (Partial award)
+    const o2 = await mk('Partial B')
+    const r2 = await svc.winOpportunity(db, sales, o2.id, { input, areas: award(o2), balance: 'lost' })
+    const bal2 = await svc.getOpportunity(db, sales, r2.balanceId!)
+    expect([bal2.stage, m.find((x) => x.id === bal2.lostReasonId)?.name]).toEqual(['lost', 'Partial award'])
+    expect((await svc.listClosedOpportunities(db, sales, 'lost')).some((x) => x.name === 'Partial B – balance')).toBe(true)
+
+    // 3. Rest discarded: only noted in the activity log
+    const o3 = await mk('Partial C')
+    const r3 = await svc.winOpportunity(db, sales, o3.id, { input, areas: award(o3), balance: 'discard' })
+    expect(r3.balanceId).toBeNull()
+    expect((await svc.getOpportunity(db, sales, o3.id)).activity.some((a) => /Awarded ₹1.08 L of ₹3.00 L quoted.*discarded/.test(a.note))).toBe(true)
+
+    // 4. Same quantities at a lower rate: no balance, no question
+    const o4 = await mk('Partial D')
+    const same = o4.areas.map((a) => ({ srcAreaId: a.id, areaId: a.areaId, qty: a.qty, unitId: a.unitId,
+      lines: a.lines.map((l) => ({ srcLineId: l.id, productId: l.productId, consumption: l.consumption, rate: l.rate * 0.9 })) }))
+    const r4 = await svc.winOpportunity(db, sales, o4.id, { input, areas: same })
+    expect([r4.balanceId, r4.balanceValue]).toEqual([null, 0])
+    await expect(svc.winOpportunity(db, sales, o4.id, { input, areas: same })).rejects.toThrow(/already won/)
+  })
+
+  test('directories: EPC from accounts, consultants per role, channel partners by type; products need approval; anyone adds competitors', async () => {
+    const arch = id('consultantRole', 'Architect'), pmcRole = id('consultantRole', 'Project management consultant')
+    // Channel partner: PA, PBA or both
+    await expect(svc.createCompany(db, sales, 'partner', { name: 'Nobody Partners' })).rejects.toThrow(/applicator \(PA\), a distributor \(PBA\), or both/)
+    const both = await svc.createCompany(db, sales, 'partner', { name: 'Aqua Floor Solutions', isApplicator: 'on', isDistributor: 'on' }, true)
+    expect([both.isApplicator, both.isDistributor]).toEqual([true, true])
+    // Consultant with two roles
+    const firm = await svc.createCompany(db, sales, 'consultant', { name: 'Sterling Engineering', roleIds: `${arch},${pmcRole}` }, true)
+    const costOnly = await svc.createCompany(db, sales, 'consultant', { name: 'Cost Plus', roleIds: String(id('consultantRole', 'Cost consultant')) }, true)
+    // EPC must be an account of type EPC or Contractor
+    const dev = await svc.createCompany(db, sales, 'account', { name: 'Godrej Properties', accountType: 'Developer' }, true)
+    const epc = await svc.createCompany(db, sales, 'account', { name: 'Capacite Infraprojects', accountType: 'Contractor' }, true)
+    const base = { name: 'Godrej Reserve', accountId: dev.id, costCr: 300, businessSegmentId: id('businessSegment', 'BUILDINGS'), subSegmentId: id('subSegment', 'RESIDENTIAL'), projectTypeId: id('projectType', 'PRIVATE'), allowDuplicate: true }
+    await expect(svc.createProject(db, sales, { ...base, epcId: dev.id })).rejects.toThrow(/EPC \/ civil contractor/)
+    await expect(svc.createProject(db, sales, { ...base, epcId: epc.id, [`consultant_${pmcRole}`]: costOnly.id })).rejects.toThrow(/Project management consultant is not valid/)
+    const p = await svc.createProject(db, sales, { ...base, epcId: epc.id, [`consultant_${arch}`]: firm.id, [`consultant_${pmcRole}`]: firm.id })
+    let d = await svc.getProject(db, sales, p.id)
+    expect([d.epcName, d.consultants.map((c) => [c.roleId, c.name])]).toEqual(['Capacite Infraprojects', [[arch, 'Sterling Engineering'], [pmcRole, 'Sterling Engineering']]])
+    await svc.updateProject(db, sales, p.id, { [`consultant_${pmcRole}`]: '' })
+    d = await svc.getProject(db, sales, p.id)
+    expect(d.consultants.map((c) => c.roleId)).toEqual([arch])
+    // Opportunity: PA must be an applicator, PBA a distributor
+    await expect(svc.createOpportunity(db, sales, p.id, { name: 'X', expectedConv: '2027-01', distributorId: firm.id })).rejects.toThrow(/Distributor \(PBA\) is not valid/)
+    await svc.createOpportunity(db, sales, p.id, { name: 'Y', expectedConv: '2027-01', applicatorId: both.id, distributorId: both.id })
+
+    // Products: a salesperson's product waits for approval
+    const unit = id('unit', 'Kg'), family = id('productFamily', 'Waterproofing System')
+    await expect(svc.addProduct(db, sales, { name: 'AquaArm 2C-P:-25Kg', packSize: 25, unitId: unit, rate: 100, familyId: family })).rejects.toThrow(/Similar products already exist/)
+    const np = await svc.addProduct(db, sales, { name: 'AquaArm Crystal Seal:-20Kgs', packSize: 20, unitId: unit, rate: 300, familyId: family })
+    expect(np.approved).toBe(false)
+    const { id: oid } = await svc.createOpportunity(db, sales, p.id, { name: 'Z', expectedConv: '2027-01' })
+    const area = { areaId: id('applicationArea', 'RAFT'), qty: 100, unitId: id('unit', 'm²'), lines: [{ productId: np.id, consumption: 1, rate: null }] }
+    await expect(svc.saveAreas(db, sales, oid, [area])).rejects.toThrow(/waiting for an admin's approval/)
+    await expect(svc.reviewProduct(db, sales, np.id, true)).rejects.toThrow(/Not allowed/)
+    await svc.reviewProduct(db, admin, np.id, true)
+    await svc.saveAreas(db, sales, oid, [area])
+    const rejectMe = await svc.addProduct(db, sales, { name: 'Totally New Grout', packSize: 25, unitId: unit, rate: 50, familyId: family })
+    await svc.reviewProduct(db, admin, rejectMe.id, false)
+    expect((await svc.listProducts(db)).some((x) => x.name === 'Totally New Grout')).toBe(false)
+
+    // Competitors: anyone adds, with the duplicate check
+    await expect(svc.addCompetitor(db, sales, 'fosroc')).rejects.toThrow(/Similar competitors already exist: Fosroc/)
+    const comp = await svc.addCompetitor(db, sales, 'pidilite industries')
+    expect(comp.name).toBe('Pidilite Industries')
+    await expect(svc.saveMasterItem(db, sales, 'competitor', comp.id, { name: 'X' })).rejects.toThrow(/Not allowed/)
+    m = await svc.listMasters(db)
+  })
+
+  test('same-name companies in a directory are merged (links and contacts move to the oldest)', async () => {
+    const a = await svc.createCompany(db, sales, 'partner', { name: 'Merge Me', isApplicator: 'on' }, true)
+    const b = await svc.createCompany(db, sales, 'partner', { name: 'MERGE ME', isDistributor: 'on' }, true)
+    await svc.saveContact(db, sales, b.id, null, { name: 'Ravi' })
+    await svc.mergeDuplicateCompanies(db)
+    const merged = await svc.getCompany(db, a.id)
+    expect([merged.isApplicator, merged.isDistributor, merged.contacts.map((c) => c.name)]).toEqual([true, true, ['Ravi']])
+    await expect(svc.getCompany(db, b.id)).rejects.toThrow(/not found/)
+  })
+
+  test('names are tidied: masters in sentence case, companies with each word capitalised', async () => {
+    const st = await svc.saveMasterItem(db, admin, 'projectStatus', null, { name: 'PRE TENDER STAGE' })
+    expect(st.name).toBe('Pre tender stage')
+    const c = await svc.createCompany(db, sales, 'consultant', { name: 'SHAH & PARTNERS CIDCO CONSULTANTS LLP', accountType: 'DEVELOPER', roleIds: String(id('consultantRole', 'Cost consultant')) }, true)
+    expect(c.name).toBe('Shah & Partners CIDCO Consultants LLP')
+    const acc = await svc.createCompany(db, sales, 'account', { name: 'mmrda', accountType: 'GOVT BODY' }, true)
+    expect([acc.name, acc.accountType]).toEqual(['MMRDA', 'Govt body'])
+    const comp = await svc.saveMasterItem(db, admin, 'competitor', null, { name: 'DR. FIXIT' })
+    expect(comp.name).toBe('Dr. Fixit')
+  })
+
+  test('project contacts gather every linked company', async () => {
+    const pa = await svc.createCompany(db, sales, 'partner', { name: 'Waterproof Solutions', isApplicator: 'on' })
+    await svc.saveContact(db, sales, pa.id, null, { name: 'Anil', designation: 'Owner' })
+    const opp2 = await svc.createOpportunity(db, sales, projectId, { name: 'Podium', expectedConv: '2027-04', applicatorId: pa.id })
+    expect(opp2.id).toBeGreaterThan(0)
+    const c = await svc.getProjectContacts(db, sales, projectId)
+    expect(c.companies.map((x) => [x.role, x.name, x.contacts.length])).toEqual([['account', 'Lodha Developers Pvt Ltd', 1], ['channel partner', 'Waterproof Solutions', 1]])
+  })
+
+  test('applicators per area: split one area between two applicators when winning; empty = the opportunity’s applicator', async () => {
+    const meta = await svc.getMeta(db, sales)
+    const A = meta.products.find((p) => p.name === 'AquaArm 2C-P:-25Kgs')!.id
+    const sqm = id('unit', 'm²'), raft = id('applicationArea', 'RAFT')
+    const pa1 = await svc.createCompany(db, sales, 'partner', { name: 'Headway Waterproofing', isApplicator: 'on' }, true)
+    const pa2 = await svc.createCompany(db, sales, 'partner', { name: 'Badri Coatings', isApplicator: 'on' }, true)
+    const dist = await svc.createCompany(db, sales, 'partner', { name: 'Safe Enterprises', isDistributor: 'on' }, true)
+    const { id: oid } = await svc.createOpportunity(db, sales, projectId, { name: 'Split PA', expectedConv: '2027-05', applicatorId: pa1.id })
+    await expect(svc.saveAreas(db, sales, oid, [{ areaId: raft, qty: 10, unitId: sqm, applicatorId: dist.id, lines: [] }])).rejects.toThrow(/applicator is not valid/)
+    await svc.saveAreas(db, sales, oid, [{ areaId: raft, qty: 10000, unitId: sqm, lines: [{ productId: A, consumption: 1, rate: 100 }] }]) // 10 L
+    const o = await svc.getOpportunity(db, sales, oid)
+    expect(o.applicatorSplit).toEqual([{ id: pa1.id, name: 'Headway Waterproofing', valueL: 10 }])
+    const line = (rate: number) => [{ productId: A, consumption: 1, rate }]
+    const r = await svc.winOpportunity(db, sales, oid, {
+      input: { salesStatusId: id('salesStatus', 'WON'), ...VS, winReasonId: id('lostReason', 'Price factor'), durationMonths: 2, execStart: '2027-06', tripartite: 'no', techService: 'no' },
+      areas: [
+        { srcAreaId: o.areas[0].id, areaId: raft, qty: 6000, unitId: sqm, lines: line(100) }, // empty → Headway
+        { areaId: raft, qty: 4000, unitId: sqm, applicatorId: pa2.id, lines: line(100) },
+      ],
     })
-    expect(o).toMatchObject({ totalValueL: 154.7, billedValueL: 42.84, balValueL: 111.86, cyProjValueL: 95.2, spillQty: 700, spillValueL: 16.66 })
-    const d = await svc.getDashboard(db, admin, {}, today)
-    const row = d.oih.rows.find((x) => x.person.id === sales.id)!
-    expect(row.cells['BAL ORDER BOOK']).toEqual({ nos: 1, value: 111.86 })
-    expect(await svc.listOrders(db, sales2)).toHaveLength(0)
+    expect(r.balanceId).toBeNull() // 6,000 + 4,000 covers the quoted 10,000 m²
+    const won = await svc.getOpportunity(db, sales, oid)
+    expect(won.applicatorSplit.map((x) => [x.name, x.valueL])).toEqual([['Headway Waterproofing', 6], ['Badri Coatings', 4]])
+    const contacts = await svc.getProjectContacts(db, sales, projectId)
+    expect(contacts.companies.some((c) => c.name === 'Badri Coatings')).toBe(true)
+    // Export: the applicator column shows each area's own applicator
+    const csv = (await svc.exportProjectsCsv(db, sales)).split('\r\n')
+    const paCol = csv[0].split(',').indexOf('Applicator (PA)')
+    expect(csv.filter((l) => l.includes(',Split PA,')).map((l) => l.split(',')[paCol])).toEqual(['Headway Waterproofing', 'Badri Coatings'])
   })
 
-  test('accounts and channel partners are shared but only owners or managers edit', async () => {
-    const a = await svc.saveDirectory(db, sales, 'accounts', null, { name: 'Arwade Infra', accountType: 'EPC', coverage: 'NATIONAL' })
-    expect(await svc.listDirectory(db, 'accounts')).toHaveLength(1)
-    await expect(svc.saveDirectory(db, sales2, 'accounts', a.id, { remarks: 'x' })).rejects.toThrow(/owner or a manager/)
-    expect((await svc.saveDirectory(db, admin, 'accounts', a.id, { remarks: 'ok' })).remarks).toBe('ok')
-    await svc.updateDeal(db, sales, dealId, { accountId: a.id })
-    expect(await svc.listAccountDeals(db, sales, a.id)).toHaveLength(1)
-    expect(await svc.listAccountDeals(db, sales2, a.id)).toHaveLength(0)
-    const c = await svc.saveDirectory(db, sales, 'channelPartners', null, { name: 'Aqua Floor Solutions', partnerType: 'PBA', cyPlanL: 40, ytdSalesL: 23.87 })
-    expect(c.cyPlanL).toBe(40)
-    await expect(svc.saveDirectory(db, sales, 'accounts', null, { name: 'Bad', accountType: 'NOPE' })).rejects.toThrow(/invalid value/)
+  test('open-opportunity log: old layout, open only, one row per product line, last 3 notes, filters apply', async () => {
+    await svc.updateProject(db, sales, projectId, { location: 'Worli', city: 'Mumbai', state: 'Maharashtra' })
+    const { id: oid } = await svc.createOpportunity(db, sales, projectId, { name: 'Log test', expectedConv: '2027-04', remarks: 'Sampling done' })
+    const meta = await svc.getMeta(db, sales)
+    const A = meta.products.find((p) => p.name === 'AquaArm 2C-P:-25Kgs')!.id
+    const B = meta.products.find((p) => p.name === 'AquaArm 1K:-25Kgs')!.id
+    await svc.saveAreas(db, sales, oid, [{ areaId: id('applicationArea', 'RAFT'), qty: 1000, unitId: id('unit', 'm²'),
+      lines: [{ productId: A, consumption: 2, rate: 100 }, { productId: B, consumption: 1, rate: 50 }] }])
+    for (const n of ['Note 1', 'Note 2', 'Note 3', 'Note 4']) await svc.addNote(db, sales, projectId, n, oid)
+    const { header, rows } = await svc.exportOpenLog(db, sales)
+    expect(header).toHaveLength(36)
+    const col = (h: string) => header.indexOf(h as never)
+    const mine = rows.filter((r) => r[col('PROJECT NAME')] === 'Lodha World Towers' && String(r[col('REMARKS / ACTIVITY SO FAR')]).startsWith('Sampling done'))
+    expect(mine.map((r) => [r[col('PRODUCT NAME')], r[col('TOTAL MATERIAL VAL (LACS)')]])).toEqual([['AquaArm 2C-P:-25Kgs', 2], ['AquaArm 1K:-25Kgs', 0.5]])
+    const r0 = mine[0]
+    expect([r0[col('CITY')], r0[col('STATE')], r0[col('EXPECTED CONV MONTH')], r0[col('CONV YEAR')], r0[col('SALES STATUS')], r0[col('WINNING PROBABLITY')]])
+      .toEqual(['Mumbai', 'Maharashtra', 'Apr', 2027, 'In-process', '10%']) // In-process 10 + 0–1 competitors 5 = 15 → Low
+    const remarks = String(r0[col('REMARKS / ACTIVITY SO FAR')])
+    expect(remarks).toMatch(/Note 4[\s\S]*Note 3[\s\S]*Note 2/)
+    expect(remarks).not.toMatch(/Note 1|Material value/) // last 3 notes only, no automatic log lines
+    expect(rows.every((r) => !['Won', 'Lost', 'Dropped'].includes(String(r[col('SALES STATUS')])))).toBe(true)
+    expect(rows.map((r) => r[0])).toEqual(rows.map((_, i) => i + 1))
+    // Sheet 2: won & lost, quotation value on the first row of each opportunity only
+    const { id: wid } = await svc.createOpportunity(db, sales, projectId, { name: 'Won log test', expectedConv: '2027-04' })
+    await svc.saveAreas(db, sales, wid, [{ areaId: id('applicationArea', 'RAFT'), qty: 1000, unitId: id('unit', 'm²'),
+      lines: [{ productId: A, consumption: 2, rate: 100 }, { productId: B, consumption: 1, rate: 50 }] }])
+    const sika = m.find((x) => x.kind === 'competitor' && x.name === 'Sika')!.id
+    await expect(svc.updateOpportunity(db, sales, wid, { salesStatusId: id('salesStatus', 'WON'), winReasonId: id('lostReason', 'Price factor'),
+      reason2Id: id('lostReason', 'Price factor'), ourPosition: 'L1', against: String(sika), competitorPosition: 'L2',
+      durationMonths: 2, execStart: '2027-05', tripartite: 'no', techService: 'no', quotationValueL: 120 })).rejects.toThrow(/same as the main reason/)
+    await svc.updateOpportunity(db, sales, wid, { salesStatusId: id('salesStatus', 'WON'), winReasonId: id('lostReason', 'Price factor'),
+      reason2Id: id('lostReason', 'Specification'), ourPosition: 'L1', against: String(sika), competitorPosition: 'L2',
+      durationMonths: 2, execStart: '2027-05', tripartite: 'no', techService: 'no', closeRemarks: 'Good win', quotationValueL: 120 }, new Date(2026, 3, 10))
+    const logs = await svc.exportLogs(db, sales)
+    expect(logs.wonLost.header).toHaveLength(39)
+    const wcol = (h: string) => logs.wonLost.header.indexOf(h)
+    const wl = logs.wonLost.rows.filter((r) => r[wcol('REMARKS')] === 'Good win')
+    expect(wl.map((r) => [r[wcol('WIN/LOSS MONTH')], r[wcol('WIN/LOSS YEAR')], r[wcol('TOTAL MATERIAL VALUE (LACS)')], r[wcol('QUOTATION VAL (LACS)')],
+      r[wcol('WON / LOST')], r[wcol('MYK POSITION')], r[wcol('WON / LOST AGAINST')], r[wcol('COMPETITOR POSITION')],
+      r[wcol('MAIN REASON FOR WIN / LOSS')], r[wcol('SECOND REASON FOR WIN / LOSS')], r[wcol('THIRD REASON FOR WIN / LOSS')]]))
+      .toEqual([['Apr', 2026, 2, 120, 'WON', 'L1', 'Sika', 'L2', 'Price factor', 'Specification', 'NA'],
+        ['Apr', 2026, 0.5, '', 'WON', 'L1', 'Sika', 'L2', 'Price factor', 'Specification', 'NA']])
+    expect(logs.open.rows.some((r) => r[col('PROJECT NAME')] === 'Won log test')).toBe(false)
+    // Filters apply (a segment with no projects → nothing)
+    expect((await svc.exportOpenLog(db, sales, { segment: id('businessSegment', 'INFRA') })).rows).toEqual([])
+    // Excel file builds
+    const { openLogXlsx } = await import('../src/server/xlsx.ts')
+    const file = await openLogXlsx(header, rows)
+    expect(file.subarray(0, 2).toString()).toBe('PK')
+    // Only the heading cells are coloured, not the rest of the row
+    const ExcelJS = (await import('exceljs')).default
+    const wb = new ExcelJS.Workbook()
+    await wb.xlsx.load(file as never)
+    const head = wb.worksheets[0].getRow(1)
+    expect((head.getCell(36).fill as { fgColor?: { argb?: string } }).fgColor?.argb).toBe('FF1F5FBF')
+    expect(head.getCell(37).fill).toBeUndefined()
   })
 
-  test('CSV export escapes formulas and respects visibility', async () => {
-    await svc.createDeal(db, sales2, { projectName: '=HYPERLINK("x")' })
-    const csv = await svc.exportCsv(db, sales2, 'deals')
-    expect(csv).toContain(`"'=HYPERLINK(""x"")"`)
-    expect(csv).not.toContain('STT DC 2')
-    expect(csv.split('\r\n')[0]).toContain('project_name')
-    expect(await svc.exportCsv(db, admin, 'orders')).toContain('154.7')
+  test('win probability: status base % + weightage points, shown as 10 / 30 / 70', async () => {
+    const meta = await svc.getMeta(db, admin)
+    const w = meta.weights
+    expect([w[`status:${id('salesStatus', 'IN-PROCESS')}`], w[`status:${id('salesStatus', 'NEGOTIATION')}`], w[`spec:${id('specStatus', 'CLASS1')}`], w['competitors:3+']])
+      .toEqual([10, 60, 15, -10])
+    const pa = await svc.createCompany(db, sales, 'partner', { name: 'Prob Applicators', isApplicator: 'on' }, true)
+    const extra = await Promise.all(['Alpha Prob', 'Beta Prob', 'Gamma Prob'].map((n) => svc.addCompetitor(db, sales, n, true)))
+    const { id: oid } = await svc.createOpportunity(db, sales, projectId, {
+      name: 'Prob test', expectedConv: '2099-01', salesStatusId: id('salesStatus', 'NEGOTIATION'), specStatusId: id('specStatus', 'CLASS1'),
+      specHandled: 'yes', applicatorId: pa.id, competitorIds: extra.map((c) => c.id).join(','),
+    })
+    let o = await svc.getOpportunity(db, sales, oid)
+    // 60 + 15 (CLASS1) + 10 (handled by specs) − 10 (3 competitors) + 5 (applicator) = 80 → High
+    expect([o.probability?.score, o.probability?.level.pct]).toEqual([80, 70])
+    // Admin lowers Negotiation to 20 → 40 → Medium; the change is in the history
+    await expect(svc.saveWeights(db, sales, {})).rejects.toThrow(/Not allowed/)
+    await expect(svc.saveWeights(db, admin, { 'bogus:1': 5 })).rejects.toThrow(/Unknown weight/)
+    await svc.saveWeights(db, admin, { [`status:${id('salesStatus', 'NEGOTIATION')}`]: 20 })
+    o = await svc.getOpportunity(db, sales, oid)
+    expect([o.probability?.score, o.probability?.level.pct]).toEqual([40, 30])
+    expect((await svc.listAudit(db, admin)).some((a) => a.label === 'Win probability weightage')).toBe(true)
+    const proj = (await svc.listProjects(db, sales)).find((p) => p.id === projectId)!
+    expect([10, 30, 70]).toContain(proj.winProbability)
+    // Closed opportunities have no probability
+    expect((await svc.getProject(db, sales, projectId)).opportunities.filter((x) => x.stage !== 'open').every((x) => x.probability === null)).toBe(true)
+    await svc.saveWeights(db, admin, { [`status:${id('salesStatus', 'NEGOTIATION')}`]: 60 })
   })
 
-  test('admin cannot lock themselves out; deactivated users lose access', async () => {
-    await expect(svc.updateUser(db, admin, admin.id, { role: 'sales' })).rejects.toThrow(/own admin/)
-    const { token } = await svc.login(db, 'vin@example.com', 'password2')
-    await svc.updateUser(db, admin, sales2.id, { active: false })
-    expect(await svc.userForToken(db, token)).toBeNull()
-    await expect(svc.login(db, 'vin@example.com', 'password2')).rejects.toThrow()
+  test('CSV export has one row per product line', async () => {
+    const csv = await svc.exportProjectsCsv(db, sales)
+    const lines = csv.split('\r\n')
+    expect(lines[0]).toContain('Project ID,Project,Owner')
+    expect(lines.filter((l) => l.includes('Basement waterproofing,') && l.includes('AquaArm'))).toHaveLength(2)
+    expect(lines[0]).toContain('Handled by specifications')
+    expect(lines.some((l) => l.includes('Oberoi Sky City'))).toBe(true)
+  })
+})
+
+describe('SKUs and SPA', () => {
+  test('SPA: lines per SKU and price (packs added up across areas), numbered revisions, Excel sheet', async () => {
+    const meta = await svc.getMeta(db, sales)
+    const A = meta.products.find((p) => p.name === 'AquaArm 2C-P:-25Kgs')!
+    const sqm = id('unit', 'm²')
+    const { id: oid } = await svc.createOpportunity(db, sales, projectId, { name: 'SPA test', expectedConv: '2027-06' })
+    await svc.saveAreas(db, sales, oid, [
+      { areaId: id('applicationArea', 'RAFT'), qty: 1000, unitId: sqm, lines: [{ productId: A.id, consumption: 2, rate: 104 }] }, // 80 packs
+      { areaId: id('applicationArea', 'TERRACE'), qty: 510, unitId: sqm, lines: [{ productId: A.id, consumption: 1, rate: 104 }] }, // 510 Kg → 21 packs
+    ])
+    const draft = await svc.spaDraft(db, sales, oid)
+    expect(draft.lines).toEqual([{ product: 'AquaArm 2C-P:-25Kgs', sapCode: '1P1480-25K', packSize: 25, packUnit: 'Kg', pricePerPack: 2600, packs: 101, billing: 262600, ratePerUnit: 104 }])
+    const input = { ...draft.input, paymentTermId: id('paymentTerm', '60 days'), customerId: accountId, validTill: '2027-12-31',
+      competitors: [{ competitorId: m.find((x) => x.kind === 'competitor')!.id, product: 'Rival coat', packSize: 25, price: 2400, qty: 100 }] }
+    expect(m.find((x) => x.id === draft.input.taxTermId)?.name).toBe('Freight included, taxes extra') // the default
+    await expect(svc.createSpa(db, sales, oid, { ...input, paymentTermId: null })).rejects.toThrow(/payment terms/)
+    const r1 = await svc.createSpa(db, sales, oid, input)
+    const r2 = await svc.createSpa(db, sales, oid, { ...input, remarks: 'Revised' })
+    expect([r1.revision, r2.revision]).toEqual([1, 2])
+    expect((await svc.listSpas(db, sales, oid)).map((x) => x.revision)).toEqual([2, 1])
+    expect((await svc.spaDraft(db, sales, oid)).input.remarks).toBe('Revised') // the next form starts from the last revision
+    await expect(svc.listSpas(db, sales2, oid)).rejects.toThrow(/not found/) // only the owner (or a manager)
+    const data = (await svc.getSpa(db, manager, r1.id))!
+    expect([data.total, data.header.paymentTerms, data.header.customer, data.competitors[0].billing]).toEqual([262600, '60 days', 'Lodha Developers Pvt Ltd', 240000])
+    const file = await svc.spaXlsx(data)
+    const ExcelJS = (await import('exceljs')).default
+    const wb = new ExcelJS.Workbook()
+    await wb.xlsx.load(file as never)
+    const ws = wb.worksheets[0]
+    const texts: string[] = []
+    ws.eachRow((row) => row.eachCell((c) => texts.push(String(c.value ?? ''))))
+    expect(texts).toEqual(expect.arrayContaining(['MYK Arment Pvt Ltd - Special Price Approval', 'AquaArm 2C-P:-25Kgs', '1P1480-25K', '60 days', '₹ 2.63']))
   })
 
-  test('changing password signs out other sessions', async () => {
-    const a = await svc.login(db, 'sati@example.com', 'password1')
-    const b = await svc.login(db, 'sati@example.com', 'password1')
-    await expect(svc.changePassword(db, sales, 'nope', 'newpassword')).rejects.toThrow(/Current password/)
-    await svc.changePassword(db, sales, 'password1', 'newpassword', a.token)
-    expect(await svc.userForToken(db, a.token)).not.toBeNull()
-    expect(await svc.userForToken(db, b.token)).toBeNull()
+  test('old products without a SAP code move to the matching SKU (most common pack; several matches → “check SKU”)', async () => {
+    const { syncCatalogue } = await import('../src/server/seed.ts')
+    const kg = id('unit', 'Kg'), family = id('productFamily', 'Waterproofing System')
+    const one = await svc.saveProduct(db, admin, null, { name: 'AquaArm 2C-P', packSize: 1, unitId: kg, rate: 90, familyId: family })
+    const many = await svc.saveProduct(db, admin, null, { name: 'AquaArm Saniflex', packSize: 1, unitId: kg, rate: 150, familyId: family })
+    const { id: oid } = await svc.createOpportunity(db, sales, projectId, { name: 'Old products', expectedConv: '2027-06' })
+    await svc.saveAreas(db, sales, oid, [{ areaId: id('applicationArea', 'RAFT'), qty: 100, unitId: id('unit', 'm²'),
+      lines: [{ productId: one.id, consumption: 1, rate: null }, { productId: many.id, consumption: 1, rate: null }] }])
+    await syncCatalogue(db)
+    const o = await svc.getOpportunity(db, sales, oid)
+    const meta = await svc.getMeta(db, admin)
+    const byId = (pid: number) => meta.products.find((p) => p.id === pid)!
+    expect(o.areas[0].lines.map((l) => [byId(l.productId).name, l.packSize, l.rate, l.skuCheck]))
+      .toEqual([['AquaArm 2C-P:-25Kgs', 25, 99, false], ['AquaArm Saniflex:-25Kgs', 25, 170, true]])
+    expect([byId(one.id).active, byId(many.id).active]).toEqual([false, false])
+  })
+})
+
+describe('states, cities and the closed lists', () => {
+  test('states and cities masters; adding a city with the duplicate check; user defaults; typed names matched', async () => {
+    const m = await svc.listMasters(db)
+    const mh = m.find((x) => x.kind === 'state' && x.name === 'Maharashtra')!
+    expect(m.filter((x) => x.kind === 'state').length).toBe(36)
+    expect(m.some((x) => x.kind === 'city' && x.name === 'Navi Mumbai' && x.parentId === mh.id)).toBe(true)
+    await expect(svc.addCity(db, sales, mh.id, 'navi mumbaii')).rejects.toThrow(/Similar cities/)
+    const c = await svc.addCity(db, sales, mh.id, 'kharghar')
+    expect([c.name, c.parentId]).toEqual(['Kharghar', mh.id])
+    // A user's default state and city
+    const u = await svc.updateUser(db, admin, sales.id, { state: 'Maharashtra', city: 'Navi Mumbai' })
+    expect([u.state, u.city]).toEqual(['Maharashtra', 'Navi Mumbai'])
+    // Typed names from before the lists are matched to them
+    const { matchLocations } = await import('../src/server/seed.ts')
+    const p = await svc.createProject(db, sales, { name: 'Location test', ownerId: sales.id, accountId: (await svc.listCompanyOptions(db)).find((x) => x.kind === 'account')!.id,
+      costCr: 50, businessSegmentId: id('businessSegment', 'BUILDINGS'), subSegmentId: id('subSegment', 'RESIDENTIAL'), projectTypeId: id('projectType', 'PRIVATE'),
+      state: 'MAHARASHTRA', city: 'navi mumbai' })
+    await matchLocations(db)
+    const got = await svc.getProject(db, sales, p.id)
+    expect([got.state, got.city]).toEqual(['Maharashtra', 'Navi Mumbai'])
+  })
+  test('won list: the last edited first', async () => {
+    const won = await svc.listClosedOpportunities(db, manager, "won")
+    const times = won.map((r: { updatedAt: Date }) => new Date(r.updatedAt).getTime())
+    expect(times).toEqual([...times].sort((a, b) => b - a))
+  })
+})
+
+describe('order in hand', () => {
+  // A fixed day inside the projection window: 23 Dec 2026 (IST) → the January 2027 cycle is open
+  beforeAll(() => { vi.useFakeTimers({ toFake: ['Date'] }); vi.setSystemTime(new Date('2026-12-23T06:00:00Z')) })
+  afterAll(() => { vi.useRealTimers() })
+
+  test('billing (any number, from award / this year), balance, projections, auto-complete, status, OIH sheet', async () => {
+    const meta = await svc.getMeta(db, sales)
+    const A = meta.products.find((p) => p.name === 'AquaArm 2C-P:-25Kgs')!
+    const { id: oid } = await svc.createOpportunity(db, sales, projectId, { name: 'OIH test', expectedConv: '2027-06' })
+    await svc.saveAreas(db, sales, oid, [{ areaId: id('applicationArea', 'RAFT'), qty: 1000, unitId: id('unit', 'm²'), lines: [{ productId: A.id, consumption: 2, rate: 100 }] }]) // 80 packs, ₹2,500 per pack
+    await svc.updateOpportunity(db, sales, oid, { salesStatusId: id('salesStatus', 'WON'), ...VS, winReasonId: id('lostReason', 'Specification'),
+      durationMonths: 4, execStart: '2027-01', tripartite: 'no', techService: 'no' })
+    const open = await svc.createOpportunity(db, sales, projectId, { name: 'Open one', expectedConv: '2027-06' })
+    await expect(svc.getOrder(db, sales, open.id)).rejects.toThrow(/not won/)
+    let o = await svc.getOrder(db, sales, oid)
+    expect([o.lines[0].packs, o.lines[0].pricePerPack, o.due]).toEqual([80, 2500, true])
+    // Automatic: 80 packs over Jan–Apr 2027 = 20 a month → this year 80, next 3 months (Jan–Mar) 60
+    expect([o.lines[0].projection, o.lines[0].auto, o.lines[0].cyPacks, o.lines[0].spillPacks]).toEqual(['auto', { nextMonthPacks: 20, cyPacks: 80, next3Packs: 60 }, 80, 0])
+    expect((await svc.listOrders(db, sales)).find((x) => x.id === oid)).toMatchObject({ due: true, oihStatus: 'active', valueL: 2 })
+    // Two POs: one this year, one last year
+    await expect(svc.addBilling(db, sales, oid, { billedOn: '2999-01-01', reference: '', remarks: '', lines: [{ productId: A.id, packs: 5 }] })).rejects.toThrow(/future/)
+    await svc.addBilling(db, sales, oid, { billedOn: '2026-12-23', reference: 'PO-1', remarks: '', lines: [{ productId: A.id, packs: 30 }] })
+    await svc.addBilling(db, sales, oid, { billedOn: '2025-11-05', reference: 'PO-0', remarks: '', lines: [{ productId: A.id, packs: 10 }] })
+    o = await svc.getOrder(db, sales, oid)
+    expect([o.lines[0].billedPacks, o.lines[0].ytdPacks, o.lines[0].balancePacks, +o.totals.billedL.toFixed(2), +o.totals.ytdL.toFixed(2)]).toEqual([40, 30, 40, 1, 0.75])
+    expect(o.billingByMonth.map((b) => b.month)).toEqual(['2026-12', '2025-11'])
+    expect(o.lines[0].auto).toEqual({ nextMonthPacks: 10, cyPacks: 40, next3Packs: 30 }) // the auto value follows the balance
+    // Projections menu: checks, manual entry, reset to auto, confirm
+    const P = (action: 'save' | 'confirm' | 'reset', cy?: number, n3?: number, nm = 0) => [{ opportunityId: oid, productId: A.id, action, cyPacks: cy, next3Packs: n3, nextMonthPacks: nm }]
+    await expect(svc.saveProjections(db, sales, P('save', 50, 10))).rejects.toThrow(/more than the balance/)
+    await expect(svc.saveProjections(db, sales, P('save', 10, 20))).rejects.toThrow(/next 3 months can’t be more than this year/)
+    await expect(svc.saveProjections(db, sales2, P('save', 30, 20))).rejects.toThrow(/not found/)
+    await expect(svc.saveProjections(db, sales, P('save', 30, 20, 25))).rejects.toThrow(/next month can’t be more than the next 3 months/)
+    await svc.saveProjections(db, sales, P('save', 30, 20))
+    o = await svc.getOrder(db, sales, oid)
+    expect([o.lines[0].projection, o.lines[0].cyPacks, o.lines[0].spillPacks, o.due]).toEqual(['manual', 30, 10, false])
+    await svc.saveProjections(db, sales, P('reset'))
+    expect([(await svc.getOrder(db, sales, oid)).lines[0].projection, (await svc.getOrder(db, sales, oid)).due]).toEqual(['auto', true])
+    await svc.saveProjections(db, sales, P('confirm'))
+    const list = await svc.listProjections(db, sales)
+    expect(list).toMatchObject({ cycle: '2027-01', state: 'open' })
+    expect(list).toMatchObject({ mode: 'auto', canEdit: true })
+    expect(list.orders.find((x) => x.id === oid)).toMatchObject({ due: false, lines: [{ projection: 'confirmed', nextMonthPacks: 10, cyPacks: 40, next3Packs: 30 }] })
+    // Billing above the order completes it (and takes it off the projections); removing it makes it active again
+    const big = await svc.addBilling(db, sales, oid, { billedOn: '2026-12-23', reference: 'PO-2', remarks: '', lines: [{ productId: A.id, packs: 50 }] })
+    expect([big.status, big.lines[0].billedPacks, big.lines[0].balancePacks, big.lines[0].projection]).toEqual(['completed', 90, 0, 'closed'])
+    expect((await svc.listProjections(db, sales)).orders.some((x) => x.id === oid)).toBe(false)
+    await expect(svc.saveProjections(db, sales, P('confirm'))).rejects.toThrow(/only active or on-hold/)
+    const entry = big.billing.find((b) => b.reference === 'PO-2')!
+    await expect(svc.deleteBilling(db, sales2, entry.id)).rejects.toThrow(/not found/)
+    await svc.deleteBilling(db, sales, entry.id)
+    expect((await svc.getOrder(db, sales, oid)).status).toBe('active')
+    // Status
+    await expect(svc.setOrderStatus(db, sales, oid, 'short_closed', '')).rejects.toThrow(/reason/)
+    expect((await svc.setOrderStatus(db, sales, oid, 'on_hold', 'Site stopped')).status).toBe('on_hold')
+    // OIH sheet: the reporting columns only; the confirmed projection
+    let logs = await svc.exportLogs(db, sales)
+    const h = logs.oih.header
+    expect(h.includes('ORDER STATUS') || h.includes('BILLED FROM AWARD QTY')).toBe(false)
+    const find = () => logs.oih.rows.find((r) => r[h.indexOf('PRODUCT NAME')] === 'AquaArm 2C-P:-25Kgs' && String(r[h.indexOf('REMARKS (IF ANY)')]).includes('On hold'))!
+    const c = (k: string) => find()[h.indexOf(k)]
+    expect([c('MATERIAL QTY'), c('MAT UNIT'), c('MAT PRICE PER UNIT (INR)'), c('YTD MAT BILLED QTY'), c('BAL MAT QTY'),
+      c('CURRENT YEAR PROJ MAT QTY'), c('NEXT 3 MONTHS PROJ QTY'), c('SPILL OVER MAT QTY'), c('SPILL OVER MAT VAL (LACS)'), c('REMARKS (IF ANY)')])
+      .toEqual([2000, 'Kg', 100, 750, 1000, 1000, 750, 0, 0, 'On hold: Site stopped'])
+    // Not confirmed: the live automatic values, marked in the remarks
+    await svc.saveProjections(db, sales, P('reset'))
+    logs = await svc.exportLogs(db, sales)
+    expect([c('CURRENT YEAR PROJ MAT QTY'), c('REMARKS (IF ANY)')]).toEqual([1000, 'On hold: Site stopped\nNot confirmed'])
+  })
+
+  test('execution change (with a reason), window close, freezing of the auto values, admin override', async () => {
+    const meta = await svc.getMeta(db, sales)
+    const A = meta.products.find((p) => p.name === 'AquaArm 2C-P:-25Kgs')!
+    const { id: oid } = await svc.createOpportunity(db, sales, projectId, { name: 'Freeze test', expectedConv: '2027-06' })
+    await svc.saveAreas(db, sales, oid, [{ areaId: id('applicationArea', 'RAFT'), qty: 1000, unitId: id('unit', 'm²'), lines: [{ productId: A.id, consumption: 2, rate: 100 }] }]) // 80 packs
+    await svc.updateOpportunity(db, sales, oid, { salesStatusId: id('salesStatus', 'WON'), ...VS, winReasonId: id('lostReason', 'Specification'),
+      durationMonths: 4, execStart: '2027-01', tripartite: 'no', techService: 'no' })
+    // Execution: owner or manager, with a reason; the live auto value follows
+    await expect(svc.updateExecution(db, sales, oid, { execStart: '2027-01', durationMonths: 8, reason: '' })).rejects.toThrow(/reason/)
+    await expect(svc.updateExecution(db, sales2, oid, { execStart: '2027-01', durationMonths: 8, reason: 'x' })).rejects.toThrow(/not found/)
+    await svc.updateExecution(db, sales, oid, { execStart: '2027-01', durationMonths: 8, reason: 'Client re-phased the work' })
+    expect((await svc.getOrder(db, sales, oid)).lines[0].auto).toEqual({ nextMonthPacks: 10, cyPacks: 80, next3Packs: 30 })
+    // 26 Dec: closed for salespeople, open for managers; nobody's numbers are frozen as on the 25th
+    vi.setSystemTime(new Date('2026-12-26T06:00:00Z'))
+    await expect(svc.saveProjections(db, sales, [{ opportunityId: oid, productId: A.id, action: 'confirm' }])).rejects.toThrow(/only a manager/)
+    let o = await svc.getOrder(db, sales, oid)
+    expect([o.lines[0].projection, o.lines[0].cyPacks, o.due]).toEqual(['frozen', 80, true])
+    // A later execution change doesn't move the frozen numbers
+    await svc.updateExecution(db, manager, oid, { execStart: '2027-01', durationMonths: 2, reason: 'Faster' })
+    o = await svc.getOrder(db, sales, oid)
+    expect([o.lines[0].projection, o.lines[0].nextMonthPacks, o.lines[0].auto?.nextMonthPacks]).toEqual(['frozen', 10, 40])
+    await svc.saveProjections(db, manager, [{ opportunityId: oid, productId: A.id, action: 'save', nextMonthPacks: 20, next3Packs: 50, cyPacks: 60 }])
+    o = await svc.getOrder(db, sales, oid)
+    expect([o.lines[0].projection, o.lines[0].nextMonthPacks, o.due]).toEqual(['manual', 20, false])
+    // 27 Dec: frozen for everyone, unless the admin opens it
+    vi.setSystemTime(new Date('2026-12-27T06:00:00Z'))
+    await expect(svc.saveProjections(db, manager, [{ opportunityId: oid, productId: A.id, action: 'reset' }])).rejects.toThrow(/window is closed/)
+    await expect(svc.setProjectionWindow(db, manager, 'open')).rejects.toThrow(/Only an admin/)
+    await svc.setProjectionWindow(db, admin, 'open')
+    expect((await svc.listProjections(db, sales)).canEdit).toBe(true)
+    await svc.saveProjections(db, sales, [{ opportunityId: oid, productId: A.id, action: 'reset' }]) // back to the frozen auto values
+    expect((await svc.getOrder(db, sales, oid)).lines[0].projection).toBe('frozen')
+    await svc.setProjectionWindow(db, admin, 'closed')
+    vi.setSystemTime(new Date('2026-12-23T06:00:00Z'))
+    await expect(svc.saveProjections(db, sales, [{ opportunityId: oid, productId: A.id, action: 'confirm' }])).rejects.toThrow(/window is closed/)
+    await svc.setProjectionWindow(db, admin, 'auto')
   })
 })

@@ -4,7 +4,7 @@ import { Pool } from '@neondatabase/serverless'
 import { drizzle } from 'drizzle-orm/neon-serverless'
 import { migrate } from 'drizzle-orm/neon-serverless/migrator'
 import * as schema from '../src/server/schema.ts'
-import { seedReference } from '../src/server/services.ts'
+import { seedReference } from '../src/server/seed.ts'
 import type { DB } from '../src/server/db.ts'
 
 // Migrations use the direct (unpooled) connection when available.

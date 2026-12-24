@@ -1,0 +1,157 @@
+import { Await, Link, createFileRoute, notFound, useNavigate, useRouter } from '@tanstack/react-router'
+import { Suspense, useState } from 'react'
+import { ActivityList, NoteButton } from '../../../components/Activity.tsx'
+import { AreasEditor } from '../../../components/AreasEditor.tsx'
+import { OpportunityForm, StatusForm } from '../../../components/OpportunityForm.tsx'
+import { PageHead } from '../../../components/PageHead.tsx'
+import { SpaDialog } from '../../../components/SpaDialog.tsx'
+import { Badge, Drawer, Loading, Modal, ProbBadge, fmtL, fmtMonth, fmtNum, useFeedback } from '../../../components/ui.tsx'
+import { deleteOpportunityFn, getOpportunityFn, listCompanyOptionsFn } from '../../../lib/api.ts'
+import { STAGE_LABEL } from '../../../lib/masters.ts'
+import { parseIdParam, stringifyIdParam } from '../../../lib/schemas.ts'
+import { masterName, useIsManager, useMeta } from '../../../lib/session.ts'
+
+export const Route = createFileRoute('/_app/opportunities/$id')({
+  ssr: true,
+  params: { parse: parseIdParam, stringify: stringifyIdParam },
+  notFoundComponent: () => <div className="empty">This opportunity doesn’t exist, or you don’t have access to it. <Link to="/projects">Back to projects</Link></div>,
+  loader: async ({ params }) => {
+    if (!params.id) throw notFound()
+    const companies = listCompanyOptionsFn() // streamed: only the edit dialog waits on it
+    const opportunity = await getOpportunityFn({ data: { id: params.id } })
+    return { opportunity, companies }
+  },
+  head: ({ loaderData }) => ({ meta: [{ title: `${loaderData?.opportunity.projectName ?? ''} › ${loaderData?.opportunity.name ?? 'Opportunity'} · Sales Funnel` }] }),
+  component: OpportunityPage,
+})
+
+function OpportunityPage() {
+  const { opportunity: o, companies } = Route.useLoaderData()
+  const meta = useMeta()
+  const manager = useIsManager()
+  const router = useRouter()
+  const navigate = useNavigate()
+  const { toast, confirm } = useFeedback()
+  const [dialog, setDialog] = useState<'edit' | 'status' | 'spa' | null>(null)
+  const [details, setDetails] = useState(false)
+  const [activity, setActivity] = useState(false)
+  const refresh = () => router.invalidate()
+  const backToProject = () => navigate({ to: '/projects/$id', params: { id: o.projectId } })
+  const closed = o.stage !== 'open'
+  const canDelete = !closed || manager
+  const canEdit = !closed || manager
+
+  const remove = async () => {
+    if (!(await confirm(`Delete the opportunity “${o.name}” and its application areas?`))) return
+    try {
+      await deleteOpportunityFn({ data: { id: o.id } })
+      toast('Opportunity deleted')
+      backToProject()
+    } catch (e) { toast((e as Error).message, 'error') }
+  }
+
+  const competitors = o.competitorIds.map((id) => masterName(meta, id)).filter(Boolean).join(', ')
+  const yn = (v: boolean | null) => (v == null ? '' : v ? 'Yes' : 'No')
+  const facts: [string, React.ReactNode][] = [
+    ['Handled by specifications', yn(o.specHandled)],
+    ['PA / Applicator (default)', o.applicatorName],
+    ...(o.applicatorSplit.some((x) => x.id && x.name !== o.applicatorName) ? [['Applicators by value',
+      o.applicatorSplit.filter((x) => x.id).map((x) => `${x.name} ${fmtL(x.valueL)}`).join(' · ')] as [string, React.ReactNode]] : []),
+    ['PBA / Distributor', o.distributorName],
+    ['Make list / competitors', competitors], ['Owner', o.ownerName],
+    ['Quotation value', o.quotationValueL != null ? fmtL(o.quotationValueL) : ''],
+    ...(o.stage === 'lost' ? [['Lost reason', masterName(meta, o.lostReasonId)] as [string, React.ReactNode]] : []),
+    ...(o.stage === 'won' || o.stage === 'lost' ? ([
+      ['Other reasons', [masterName(meta, o.reason2Id), masterName(meta, o.reason3Id)].filter(Boolean).join(' · ')],
+      ['MYK position', o.ourPosition],
+      [o.stage === 'won' ? 'Won against' : 'Lost against', o.againstUnknown ? 'Not known' : masterName(meta, o.againstCompetitorId)],
+      ['Competitor position', o.competitorPosition],
+    ] as [string, React.ReactNode][]) : []),
+    ...(closed && o.closeRemarks ? [[`${STAGE_LABEL[o.stage]} remark`, o.closeRemarks] as [string, React.ReactNode]] : []),
+    ...(o.stage === 'won' ? ([
+      ['Win reason', masterName(meta, o.winReasonId)],
+      ['Duration', o.durationMonths != null ? `${fmtNum(o.durationMonths)} months` : ''], ['Execution start', fmtMonth(o.execStart)],
+      ['Tripartite warranty', yn(o.tripartite)], ['Technical service', yn(o.techService)],
+    ] as [string, React.ReactNode][]) : []),
+    ...(o.balanceOfId ? [['Split from', <Link key="src" to="/opportunities/$id" params={{ id: o.balanceOfId }}>the opportunity it was the balance of</Link>] as [string, React.ReactNode]] : []),
+  ]
+
+  return (
+    <div>
+      <PageHead title={o.name} crumbs={[
+        { label: 'Projects', to: '/projects' },
+        { label: o.projectName, to: '/projects/$id', params: { id: o.projectId } },
+        { label: o.name },
+      ]}>
+        {canDelete ? <button type="button" className="danger" onClick={remove}>Delete</button> : null}
+      </PageHead>
+
+      <div className="card summary">
+        <div className="line">
+          <Badge text={masterName(meta, o.salesStatusId)} kind={o.stage === 'won' ? 'good' : o.stage === 'lost' ? 'bad' : o.stage === 'dropped' ? 'muted' : 'open'} />
+          <span className="kv">{closed
+            ? <><span className="k">{STAGE_LABEL[o.stage]}</span>{fmtMonth(o.outcomeMonth) || '–'}</>
+            : <><span className="k">Expected</span>{fmtMonth(o.expectedConv) || '–'}</>}</span>
+          {o.stage === 'won' && o.wonValueL != null ? <>
+            <span className="kv"><span className="k">Won value</span><strong>{fmtL(o.wonValueL)}</strong></span>
+            <span className="kv"><span className="k">Current</span>{fmtL(o.valueL)}</span>
+          </> : <span className="kv"><span className="k">Value</span><strong>{fmtL(o.valueL)}</strong></span>}
+          <span className="kv"><span className="k">Spec</span>{masterName(meta, o.specStatusId) || '–'}</span>
+          {o.probability ? <span className="kv"><span className="k">Win probability</span><ProbBadge pct={o.probability.level.pct} /></span> : null}
+        </div>
+        <div className="bar">
+          <button type="button" onClick={() => setDetails((v) => !v)} aria-expanded={details}>{details ? 'Hide details ▴' : 'Details ▾'}</button>
+          <button type="button" className="primary" onClick={() => setDialog('status')}>Change status</button>
+          <button type="button" onClick={() => setActivity(true)}>Activity <span className="count">{o.activity.length}</span></button>
+          {canEdit ? <button type="button" onClick={() => setDialog('edit')}>Edit details</button> : null}
+          <button type="button" onClick={() => setDialog('spa')} title="Special Price Approval sheet for rate approval">SPA</button>
+          {o.stage === 'won' ? <Link className="btn" to="/oih/$id" params={{ id: o.id }}>Order in hand</Link> : null}
+        </div>
+        {details ? (
+          <div className="details">
+            <div className="facts">{facts.map(([k, v]) => <div key={k}><label>{k}</label><div>{v || '–'}</div></div>)}</div>
+            {o.remarks ? <p style={{ whiteSpace: 'pre-wrap', marginBottom: 0 }}><span className="muted">Remarks: </span>{o.remarks}</p> : null}
+            {o.probability ? (
+              <div style={{ marginTop: 12 }}>
+                <label>How the win probability is worked out (score {fmtNum(o.probability.score)})</label>
+                <ul className="prob-parts">
+                  {o.probability.parts.map((x) => <li key={x.label}>{x.label}: {x.points > 0 && x !== o.probability!.parts[0] ? '+' : ''}{fmtNum(x.points)}</li>)}
+                </ul>
+                <div className="hint">Under 20 → 10% Low · 20 to under 50 → 30% Medium · 50 or more → 70% High. Weightage is set in Masters → Win probability.</div>
+              </div>
+            ) : null}
+          </div>
+        ) : null}
+      </div>
+
+      <AreasEditor key={`${o.id}-${String(o.updatedAt)}`} opportunity={o} onSaved={refresh} />
+
+      {activity ? (
+        <Drawer title="Activity" onClose={() => setActivity(false)}>
+          <p className="muted" style={{ marginTop: 0 }}>Notes and changes on this opportunity. They also appear on the project.</p>
+          <ActivityList items={o.activity} />
+        </Drawer>
+      ) : null}
+
+      <NoteButton projectId={o.projectId} opportunityId={o.id} about={`the opportunity “${o.name}”`} onAdded={refresh} />
+
+      {dialog === 'spa' ? <SpaDialog opportunityId={o.id} onClose={() => setDialog(null)} /> : null}
+      {dialog === 'status' ? (
+        <Modal title={`Change status · ${o.name}`} onClose={() => setDialog(null)} small>
+          <StatusForm opportunity={o} onSaved={() => { setDialog(null); backToProject() }} onCancel={() => setDialog(null)} />
+        </Modal>
+      ) : dialog === 'edit' ? (
+        <Suspense fallback={<Modal title="Loading…" onClose={() => setDialog(null)}><Loading /></Modal>}>
+          <Await promise={companies}>
+            {(list) => (
+              <Modal title={`Edit · ${o.name}`} onClose={() => setDialog(null)}>
+                <OpportunityForm projectId={o.projectId} opportunity={o} companies={list}
+                  onSaved={() => { setDialog(null); backToProject() }} onCancel={() => setDialog(null)} />
+              </Modal>
+            )}
+          </Await>
+        </Suspense>
+      ) : null}
+    </div>
+  )
+}

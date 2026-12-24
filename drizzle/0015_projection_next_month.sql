@@ -1,0 +1,1 @@
+ALTER TABLE "projections" ADD COLUMN "next_month_packs" double precision DEFAULT 0 NOT NULL;

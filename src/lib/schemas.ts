@@ -1,11 +1,9 @@
 // Validation schemas shared by the browser and the server.
 // - Search-param schemas never throw: a bad value in the URL (e.g. ?owner=abc) is dropped, not shown as an error page.
 // - Server-function schemas run on the server for every call, so the handlers only ever see well-formed input.
-//   Field-level rules for deals, orders, accounts and partners live in src/server/fields.ts (clean()).
+//   Field-level rules (required fields, lengths, numbers) live in src/server/fields.ts (clean()).
 import { z } from 'zod'
-import { SALES_STATUSES } from './lookups.ts'
-
-const MONTH = /^\d{4}-(0[1-9]|1[0-2])$/
+import { COMPANY_KIND_KEYS, MASTER_KIND_KEYS, MONTH } from './masters.ts'
 
 // ---------- building blocks ----------
 const id = z.coerce.number().int().positive()
@@ -16,27 +14,32 @@ const optMonth = z.string().regex(MONTH).optional().catch(undefined)
 const formInput = z.record(z.string(), z.unknown()).catch({})
 
 // ---------- search params ----------
-export const DEAL_STATUS_FILTERS = ['open', '', 'closed', ...SALES_STATUSES] as const
-
-export const dashboardSearch = z.object({ cluster: optText, owner: optId })
-export const winLossSearch = z.object({ from: optMonth })
-export const newDealSearch = z.object({ account: optId })
-export const dealsSearch = z.object({
+export const PROJECT_STAGE_FILTERS = ['open', 'won', 'lost', 'dropped', 'none'] as const
+export const projectsSearch = z.object({
   q: optText,
-  /** undefined = open deals (the default view); '' = all deals */
-  status: z.enum(DEAL_STATUS_FILTERS).optional().catch(undefined),
-  segment: optText,
-  productSegment: optText,
+  stage: z.enum(PROJECT_STAGE_FILTERS).optional().catch(undefined),
   owner: optId,
+  account: optId,
+  segment: optId,
+  productSegment: optId,
+  category: optId,
   convFrom: optMonth,
   convTo: optMonth,
+  /** column sort / filters of the table (JSON, see DataTable) */
+  t: z.string().max(4000).optional().catch(undefined),
 })
-export type DealsSearch = z.infer<typeof dealsSearch>
+export type ProjectsSearch = z.infer<typeof projectsSearch>
+export const closedSearch = z.object({ owner: optId, from: optMonth, to: optMonth, t: z.string().max(4000).optional().catch(undefined) })
+export const newProjectSearch = z.object({ account: optId })
+export const mastersSearch = z.object({
+  tab: z.enum(['products', 'history', 'probability', ...MASTER_KIND_KEYS] as [string, ...string[]]).optional().catch(undefined),
+})
 
 // ---------- path params ----------
-/** `/deals/$id`, `/accounts/$id`: anything that is not a positive integer becomes 0, which the loader treats as not found. */
+/** `/projects/$id` etc.: anything that is not a positive integer becomes 0, which the loader treats as not found. */
 export const parseIdParam = (p: { id: string }) => ({ id: id.catch(0).parse(p.id) })
 export const stringifyIdParam = (p: { id: number }) => ({ id: String(p.id) })
+export const companyKind = z.enum(COMPANY_KIND_KEYS as [string, ...string[]])
 
 // ---------- server-function inputs ----------
 export const byId = z.object({ id })
@@ -44,13 +47,83 @@ export const credentials = z.object({ email: z.string().trim().toLowerCase().max
 export const passwordChange = z.object({ current: z.string().max(200), password: z.string().max(200) })
 export const form = formInput
 export const updateById = z.object({ id, input: formInput })
-export const productActive = z.object({ id, active: z.boolean() })
-export const note = z.object({ id, note: z.string().max(5000) })
-export const directoryKind = z.enum(['accounts', 'channelPartners'])
-export const saveDirectory = z.object({ kind: directoryKind, id: id.nullable(), input: formInput })
-export const deleteDirectory = z.object({ kind: directoryKind, id })
-export const viewFilter = z.object({ cluster: optText, owner: optId, from: optMonth })
-export const dealFilters = z.object({
-  q: optText, status: optText, segment: optText, productSegment: optText, spec: optText, category: optText,
-  owner: optId, cluster: optText, account: optId, mustWin: z.boolean().optional(), convFrom: optMonth, convTo: optMonth,
+export const createUnder = z.object({ parentId: id, input: formInput })
+export const note = z.object({ id, note: z.string().max(5000), opportunityId: id.nullable().optional() })
+export const similarName = z.object({ name: z.string().trim().max(200), exceptId: id.optional() })
+export const similarCompany = z.object({ kind: companyKind, name: z.string().trim().max(200), exceptId: id.optional() })
+export const createCompany = z.object({ kind: companyKind, input: formInput, allowDuplicate: z.boolean().optional() })
+export const companyList = z.object({ kind: companyKind })
+export const saveContact = z.object({ companyId: id, id: id.nullable(), input: formInput })
+export const masterKind = z.enum(MASTER_KIND_KEYS as [string, ...string[]])
+export const saveMaster = z.object({ kind: masterKind, id: id.nullable(), input: formInput })
+export const setActive = z.object({ id, active: z.boolean() })
+export const saveProduct = z.object({ id: id.nullable(), input: formInput })
+export const addProduct = z.object({ input: formInput, allowDuplicate: z.boolean().optional() })
+export const reviewProduct = z.object({ id, approve: z.boolean() })
+export const saveWeights = z.object({ entries: z.record(z.string().max(40), z.coerce.number()) })
+export const addCompetitor = z.object({ name: z.string().max(200), allowDuplicate: z.boolean().optional() })
+export const addCity = z.object({ stateId: id, name: z.string().max(200), allowDuplicate: z.boolean().optional() })
+export const similarCity = z.object({ stateId: id, name: z.string().max(200) })
+export const projectFilters = z.object({
+  q: optText, stage: optText, owner: optId, cluster: optText, account: optId, segment: optId, productSegment: optId,
+  category: optId, convFrom: optMonth, convTo: optMonth, mustWin: z.boolean().optional(),
 }).partial()
+export const closedFilters = z.object({ stage: z.enum(['won', 'lost', 'dropped']), owner: optId, from: optMonth, to: optMonth })
+
+const num = z.coerce.number().finite()
+const winArea = z.object({
+  areaId: id, qty: num, unitId: id, applicatorId: id.nullable().optional(), srcAreaId: id.nullable().optional(),
+  lines: z.array(z.object({ productId: id, consumption: num, rate: num.nullable(), srcLineId: id.nullable().optional() })).max(50),
+})
+export const winOpportunity = z.object({
+  id, input: formInput, areas: z.array(winArea).max(100),
+  balance: z.enum(['open', 'lost', 'discard']).nullable().optional(), balanceConv: z.string().regex(MONTH).nullable().optional(),
+})
+export const saveAreas = z.object({
+  id,
+  areas: z.array(z.object({
+    areaId: id,
+    qty: num,
+    unitId: id,
+    applicatorId: id.nullable().optional(),
+    lines: z.array(z.object({ productId: id, consumption: num, rate: num.nullable() })).max(50),
+  })).max(100),
+  changeReason: z.string().max(1000).optional(),
+})
+
+const dateOrEmpty = z.string().trim().regex(/^(\d{4}-\d{2}-\d{2})?$/).catch('')
+export const spaInput = z.object({
+  id,
+  input: z.object({
+    customerSegmentId: id.nullable(), customerId: id.nullable(), customerCode: z.string().trim().max(40).catch(''),
+    orc: z.string().trim().max(200).catch(''), paymentTermId: id.nullable(), validFrom: dateOrEmpty, validTill: dateOrEmpty,
+    otherProducts: z.string().trim().max(500).catch(''), taxTermId: id.nullable(), remarks: z.string().trim().max(1000).catch(''),
+    competitors: z.array(z.object({
+      competitorId: id.nullable(), product: z.string().max(200).catch(''), packSize: z.coerce.number().nonnegative().nullable(),
+      price: z.coerce.number().nonnegative().nullable(), qty: z.coerce.number().nonnegative().nullable(),
+    })).max(20),
+  }),
+})
+
+// ---------- order in hand ----------
+export const OIH_STATUS_KEYS = ['active', 'on_hold', 'short_closed', 'completed'] as const
+export const ordersSearch = z.object({
+  owner: optId, status: z.enum(OIH_STATUS_KEYS).optional().catch(undefined), t: z.string().max(4000).optional().catch(undefined),
+})
+export const orderFilters = z.object({ owner: optId, status: z.enum(OIH_STATUS_KEYS).optional() })
+export const billingInput = z.object({
+  id, billedOn: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), reference: z.string().max(80).catch(''), remarks: z.string().max(500).catch(''),
+  lines: z.array(z.object({ productId: id, packs: z.coerce.number().nonnegative() })).max(200),
+})
+export const projectionInput = z.object({
+  entries: z.array(z.object({
+    opportunityId: id, productId: id, action: z.enum(['save', 'confirm', 'reset']),
+    nextMonthPacks: z.coerce.number().nonnegative().optional(), cyPacks: z.coerce.number().nonnegative().optional(),
+    next3Packs: z.coerce.number().nonnegative().optional(),
+  })).min(1).max(2000),
+})
+export const executionInput = z.object({ id, execStart: z.string().max(7), durationMonths: z.coerce.number(), reason: z.string().max(500).catch('') })
+export const windowInput = z.object({ mode: z.enum(['auto', 'open', 'closed']) })
+export const projectionFilters = z.object({ owner: optId, order: optId })
+export const projectionsSearch = z.object({ owner: optId, order: optId, due: z.coerce.boolean().optional().catch(undefined) })
+export const orderStatusInput = z.object({ id, status: z.enum(OIH_STATUS_KEYS), reason: z.string().max(500).catch('') })

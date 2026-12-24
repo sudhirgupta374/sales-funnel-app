@@ -8,6 +8,118 @@
       "when": 1797174987660,
       "tag": "0000_init",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1797679867454,
+      "tag": "0001_drop_deal_model",
+      "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1797679871785,
+      "tag": "0002_sales_log",
+      "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1797689155570,
+      "tag": "0003_area_default_unit",
+      "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1797695785154,
+      "tag": "0004_won_details",
+      "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1797697442775,
+      "tag": "0005_area_applicator",
+      "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1797701931169,
+      "tag": "0006_won_value",
+      "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1797708320559,
+      "tag": "0007_directories",
+      "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1797709752038,
+      "tag": "0008_win_reasons",
+      "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1797712546102,
+      "tag": "0009_project_location",
+      "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1797713435721,
+      "tag": "0010_probability",
+      "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1797744622213,
+      "tag": "0011_win_loss_details",
+      "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "7",
+      "when": 1797755612956,
+      "tag": "0012_skus_and_spa",
+      "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "7",
+      "when": 1797758501697,
+      "tag": "0013_oih",
+      "breakpoints": true
+    },
+    {
+      "idx": 14,
+      "version": "7",
+      "when": 1797764131962,
+      "tag": "0014_projection_cycles",
+      "breakpoints": true
+    },
+    {
+      "idx": 15,
+      "version": "7",
+      "when": 1797767585249,
+      "tag": "0015_projection_next_month",
+      "breakpoints": true
+    },
+    {
+      "idx": 16,
+      "version": "7",
+      "when": 1797788231577,
+      "tag": "0016_user_location",
+      "breakpoints": true
     }
   ]
 }

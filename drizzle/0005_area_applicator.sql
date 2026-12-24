@@ -1,0 +1,2 @@
+ALTER TABLE "application_areas" ADD COLUMN "applicator_id" integer;--> statement-breakpoint
+ALTER TABLE "application_areas" ADD CONSTRAINT "application_areas_applicator_id_companies_id_fk" FOREIGN KEY ("applicator_id") REFERENCES "public"."companies"("id") ON DELETE set null ON UPDATE no action;
