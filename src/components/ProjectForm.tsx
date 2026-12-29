@@ -66,7 +66,7 @@ export function ProjectForm({ project, companies: initialCompanies, defaultAccou
               onChange={(v) => setConsultants((s) => ({ ...s, [r.id]: v }))} options={companies} onAdded={added}
               filter={hasRole(r.id)} preset={{ roleIds: [r.id] }} />
           ))}
-          <Field name="location" label="Location" defaultValue={project?.location} placeholder="Site / locality, e.g. Worli" />
+          <Field name="location" label="Location" required defaultValue={project?.location} placeholder="Site / locality, e.g. Worli" />
           <StateCityFields state={project?.state} city={project?.city} isNew={isNew} />
           <Field name="contactName" label="Key contact person" defaultValue={project?.contactName} />
           <Field name="contactPhone" label="Contact number" type="tel" defaultValue={project?.contactPhone} />

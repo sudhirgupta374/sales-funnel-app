@@ -5,7 +5,7 @@ import { z } from 'zod'
 import { CompanyCreateDialog, RolePicker, companyFields } from '../../../components/Companies.tsx'
 import { DataTable, parseTableState, stringifyTableState, type TableState } from '../../../components/DataTable.tsx'
 import { PageHead } from '../../../components/PageHead.tsx'
-import { Badge, ErrorBox, Field, Loading, Modal, Table, fmtDate, useFeedback, useSubmit } from '../../../components/ui.tsx'
+import { Badge, ErrorBox, Field, ListToolbar, Loading, Modal, Table, fmtDate, useFeedback, useSubmit } from '../../../components/ui.tsx'
 import { deleteContactFn, getCompanyFn, listCompaniesFn, saveContactFn, updateCompanyFn } from '../../../lib/api.ts'
 import { COMPANY_KINDS, type CompanyKind } from '../../../lib/masters.ts'
 import { masterName, useIsAdmin, useMeta } from '../../../lib/session.ts'
@@ -44,21 +44,18 @@ function Directory() {
   const [showInactive, setShowInactive] = useState(false)
   const def = COMPANY_KINDS[kind]
   const needle = q.trim().toLowerCase()
-  const shown = rows.filter((r) => (showInactive || r.active) && (!needle || [r.name, r.city, r.state, r.remarks].some((v) => (v ?? '').toLowerCase().includes(needle))))
+  const shown = rows.filter((r) => (showInactive || r.active) && (!needle || [r.name, r.city, r.state, r.remarks, r.sapCustomerCode].some((v) => (v ?? '').toLowerCase().includes(needle))))
   const setOpen = (id?: number) => navigate({ search: (prev) => ({ ...prev, open: id }), replace: true })
 
   return (
     <div>
-      <PageHead title={def.label}>
+      <PageHead title={def.label} info={`Anyone can add a ${def.one} and its contacts. ${admin ? 'As an admin you can edit and deactivate entries.' : 'Only admins can edit or deactivate entries.'}`}>
         <button type="button" className="primary" onClick={() => setAdding(true)}>+ New {def.one}</button>
       </PageHead>
-      <p className="muted" style={{ marginTop: -8 }}>
-        Anyone can add a {def.one} and its contacts. {admin ? 'As an admin you can edit and deactivate entries.' : 'Only admins can edit or deactivate entries.'}
-      </p>
-      <div className="filters">
-        <div className="field search"><input type="search" placeholder="Search…" aria-label="Search" value={q} onChange={(e) => setQ(e.target.value)} /></div>
+      <ListToolbar search={{ value: q, onChange: setQ, placeholder: `Search ${def.label.toLowerCase()}, city, SAP code…` }}
+        summary={needle || showInactive ? `${shown.length} of ${rows.length}` : `${shown.length} ${shown.length === 1 ? def.one : def.label.toLowerCase()}`}>
         <label className="check-inline"><input type="checkbox" checked={showInactive} onChange={(e) => setShowInactive(e.target.checked)} /> Show inactive</label>
-      </div>
+      </ListToolbar>
       <DataTable rows={shown} state={tableState} onState={setTableState} onRow={(r) => setOpen(r.id)}
         empty={needle ? 'No matches.' : `No ${def.label.toLowerCase()} yet.`}
         columns={[
@@ -67,7 +64,11 @@ function Directory() {
           kind === 'account' && { key: 'type', label: 'Type', sort: (r) => r.accountType, filter: 'values', value: (r) => r.accountType, render: (r) => r.accountType },
           kind === 'consultant' && { key: 'roles', label: 'Roles', filter: 'values', value: (r) => roleNames(r.roleIds), render: (r) => roleNames(r.roleIds).join(', ') },
           kind === 'partner' && { key: 'ptype', label: 'Type', filter: 'values', value: (r) => partnerType(r), render: (r) => partnerType(r).join(' · ') },
-          { key: 'city', label: 'City', sort: (r) => r.city, filter: 'values', value: (r) => r.city, render: (r) => [r.city, r.state].filter(Boolean).join(', ') },
+          kind === 'account' && { key: 'coverage', label: 'Coverage', sort: (r) => r.coverage, filter: 'values', value: (r) => r.coverage, render: (r) => r.coverage },
+          kind === 'account' && { key: 'sector', label: 'Focused sector', sort: (r) => r.focusedSector, filter: 'values', value: (r) => r.focusedSector, render: (r) => r.focusedSector },
+          kind !== 'consultant' && { key: 'code', label: 'SAP code', sort: (r) => r.sapCustomerCode, render: (r) => r.sapCustomerCode },
+          kind !== 'consultant' && { key: 'terms', label: 'Payment terms', filter: 'values', value: (r) => masterName(meta, r.paymentTermId), render: (r) => masterName(meta, r.paymentTermId) },
+          kind === 'consultant' && { key: 'city', label: 'City', sort: (r) => r.city, filter: 'values', value: (r) => r.city, render: (r) => [r.city, r.state].filter(Boolean).join(', ') },
           { key: 'contacts', label: 'Contacts', num: true, sort: (r) => r.contactCount, render: (r) => r.contactCount },
           { key: 'by', label: 'Added by', sort: (r) => new Date(r.createdAt).getTime(), filter: 'values', value: (r) => r.createdByName ?? '',
             render: (r) => <div>{r.createdByName ?? '–'}<div className="muted">{fmtDate(r.createdAt)}</div></div> },
@@ -82,6 +83,7 @@ type CompanyDetail = Awaited<ReturnType<typeof getCompanyFn>>
 
 function CompanyDialog({ id, onClose, onChanged }: { id: number; onClose: () => void; onChanged: () => void }) {
   const admin = useIsAdmin()
+  const meta = useMeta()
   const { toast } = useFeedback()
   const [company, setCompany] = useState<CompanyDetail | null>(null)
   const [loadError, setLoadError] = useState<string | null>(null)
@@ -105,9 +107,9 @@ function CompanyDialog({ id, onClose, onChanged }: { id: number; onClose: () => 
         <fieldset disabled={!admin}>
           <legend>{COMPANY_KINDS[kind]?.one ?? kind}</legend>
           <div className="form-grid">
-            {companyFields(kind).map((f) => f.name === 'name'
+            {companyFields(kind, meta, company.paymentTermId).map((f) => f.name === 'name'
               ? <Fragment key={`name-${String(company.updatedAt)}`}><Field {...f} defaultValue={company.name} />
-                <StateCityFields state={company.state} city={company.city} disabled={!admin} /></Fragment>
+                {kind === 'consultant' ? <StateCityFields state={company.state} city={company.city} disabled={!admin} /> : null}</Fragment>
               : <Field key={`${f.name}-${String(company.updatedAt)}`} {...f} defaultValue={(company as any)[f.name]} />)}
             {kind === 'consultant' ? <RolePicker value={roleIds ?? company.roleIds ?? []} onChange={setRoleIds} disabled={!admin} /> : null}
             <Field key={`active-${String(company.updatedAt)}`} name="active" label="Active (shown in dropdowns)" type="checkbox" defaultValue={company.active} />

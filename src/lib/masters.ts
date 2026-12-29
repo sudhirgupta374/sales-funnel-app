@@ -50,14 +50,19 @@ export const MASTER_KINDS = {
   state: { label: 'States', one: 'state', hint: 'States and union territories, for project and directory locations.' },
   city: { label: 'Cities', one: 'city', parent: 'state',
     hint: 'Each city sits under its state. Salespeople can add a missing city from a form (with the duplicate check).' },
-  lostReason: { label: 'Win / loss reasons', one: 'win / loss reason',
+  lossGroup: { label: 'Loss analysis groups', one: 'loss analysis group',
+    hint: 'The columns of the Dashboard’s loss analysis (e.g. On price, On specs, Others). Each win / loss reason belongs to one.' },
+  lostReason: { label: 'Win / loss reasons', one: 'win / loss reason', parent: 'lossGroup',
     tag: { label: 'Used for', options: [['both', 'Win and loss'], ['win', 'Win only'], ['loss', 'Loss only']] },
-    hint: 'Marking an opportunity Won asks for its main reason from the Win reasons; Lost from the Loss reasons.' },
+    hint: 'Marking an opportunity Won asks for its main reason from the Win reasons; Lost from the Loss reasons. The loss analysis group is the Dashboard column a loss counts under.' },
+  cluster: { label: 'Clusters', one: 'cluster' },
+  territory: { label: 'Territories', one: 'territory', parent: 'cluster',
+    hint: 'Each salesperson is given a territory in Team & settings; the Dashboard has one row per territory (Vacant when nobody has it).' },
 } satisfies Record<string, MasterKindDef>
 export type MasterKind = keyof typeof MASTER_KINDS
 /** How a master's names are capitalised (see textcase.ts); units keep exactly what was typed. */
 export const masterCase = (kind: MasterKind): 'sentence' | 'title' | null =>
-  kind === 'unit' ? null : kind === 'competitor' || kind === 'state' || kind === 'city' ? 'title' : 'sentence'
+  kind === 'unit' || kind === 'cluster' || kind === 'territory' ? null : kind === 'competitor' || kind === 'state' || kind === 'city' ? 'title' : 'sentence'
 /** Lost reason given to the unawarded rest of a partially won opportunity. */
 export const PARTIAL_AWARD = 'Partial award'
 export const parentKind = (def: MasterKindDef) => def.parent as MasterKind | undefined

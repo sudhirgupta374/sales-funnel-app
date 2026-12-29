@@ -1,20 +1,21 @@
 import { Link, createFileRoute, useNavigate, useRouter } from '@tanstack/react-router'
-import { useEffect, useMemo, useState } from 'react'
+import { useMemo, useState } from 'react'
 import { PageHead } from '../../components/PageHead.tsx'
-import { Badge, ErrorBox, Field, Modal, fmtDate, fmtMonth, fmtNum, useFeedback, useSubmit } from '../../components/ui.tsx'
-import { getOrderFn, listProjectionsFn, saveProjectionsFn, setProjectionWindowFn, updateExecutionFn } from '../../lib/api.ts'
-import { OIH_LABEL, WINDOW_MODES, addMonths, oihKind } from '../../lib/oih.ts'
+import { Badge, ErrorBox, Field, FiltersButton, ListToolbar, Modal, matchesSearch, fmtDate, fmtMonth, fmtNum, useFeedback, useSubmit } from '../../components/ui.tsx'
+import { listProjectionsFn, saveProjectionsFn, setProjectionWindowFn, updateExecutionFn } from '../../lib/api.ts'
+import { OIH_LABEL, WINDOW_MODES, addMonths, oihKind, projectFrom } from '../../lib/oih.ts'
 import { projectionsSearch } from '../../lib/schemas.ts'
 import { useIsManager, useMeta } from '../../lib/session.ts'
-import type { OrderDetail, ProjectionList } from '../../server/services.ts'
+import type { ProjectionList } from '../../server/services.ts'
 
 // Projections: every active / on-hold order on one screen, per product. Made monthly, 22–25, for the next month
-// (managers also on the 26th; an admin can open or close the window by hand). The automatic spread can be confirmed
-// as it is or typed over; whatever nobody saved is fixed at the close. Feeds the OIH sheet of the Excel log.
+// (managers also on the 26th; an admin can open or close the window by hand). Only next month is typed; the rest of the
+// balance is spread evenly over the execution months left. ✓ accepts a whole order; whatever nobody saved is fixed at
+// the close. Feeds the OIH sheet of the Excel log.
 export const Route = createFileRoute('/_app/projections')({
   ssr: true,
   validateSearch: projectionsSearch,
-  loaderDeps: ({ search: { due, ...rest } }) => rest,
+  loaderDeps: ({ search: { due, view, ...rest } }) => rest,
   loader: ({ deps }) => listProjectionsFn({ data: deps }),
   head: () => ({ meta: [{ title: 'Projections · Sales Funnel' }] }),
   component: Projections,
@@ -22,23 +23,19 @@ export const Route = createFileRoute('/_app/projections')({
 
 type Order = ProjectionList['orders'][number]
 type Line = Order['lines'][number]
-type Col = 'nm' | 'n3' | 'cy'
-type Edit = Record<Col, string>
+type Values = { nm: number; n3: number; cy: number }
 const key = (o: Order, l: Line) => `${o.id}:${l.productId}`
 const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
 const mon = (k: string) => MON[Number(k.slice(5, 7)) - 1]
 const dayMonth = (d: string) => `${Number(d.slice(8, 10))} ${mon(d.slice(0, 7))}`
 const lakh = (packs: number, l: Line) => (packs * l.pricePerPack) / 1e5
-const FIELD: Record<Col, 'nextMonthPacks' | 'next3Packs' | 'cyPacks'> = { nm: 'nextMonthPacks', n3: 'next3Packs', cy: 'cyPacks' }
-
-const ICON: Record<string, { icon: string; cls: string; label: string }> = {
-  auto: { icon: '○', cls: 'auto', label: 'Auto, not confirmed yet' },
-  confirmed: { icon: '✓', cls: 'confirmed', label: 'Auto, confirmed' },
-  manual: { icon: '✎', cls: 'manual', label: 'Typed (manual)' },
-  frozen: { icon: '❄', cls: 'frozen', label: 'Auto, fixed when the window closed (not confirmed)' },
-  none: { icon: '!', cls: 'none', label: 'No execution start or duration: set them, or type the projection' },
-  changed: { icon: '●', cls: 'changed', label: 'Changed, not saved' },
-}
+/** Amounts on this page are shown rounded (no decimals) for a cleaner grid. */
+const rupees = (v: number) => fmtNum(v, 0)
+const saved = (l: Line) => l.projection === 'confirmed' || l.projection === 'manual'
+// Salespeople type and read quantities in the product's unit (Kg / Ltr / m² …); they are kept in whole packs (rounded up)
+const size = (l: Line) => (l.packSize > 0 ? l.packSize : 1)
+const qtyOf = (packs: number, l: Line) => +(packs * size(l)).toFixed(3)
+const packsOf = (qty: number, l: Line) => Math.ceil(qty / size(l) - 1e-9)
 
 function Projections() {
   const data = Route.useLoaderData()
@@ -49,76 +46,83 @@ function Projections() {
   const manager = useIsManager()
   const { toast } = useFeedback()
   const [showFilters, setShowFilters] = useState(false)
-  const [edits, setEdits] = useState<Record<string, Edit>>({})
+  const [edits, setEdits] = useState<Record<string, string>>({}) // typed next month, per order:product
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const [history, setHistory] = useState<number | null>(null)
   const [execFor, setExecFor] = useState<Order | null>(null)
-  const [menu, setMenu] = useState<string | null>(null)
-  const edit = data.canEdit
+  const full = search.view === 'full' // every column, read-only
+  const edit = data.canEdit && !full
   const [open, setOpen] = useState<Set<number>>(() => new Set(search.order ? [search.order] : edit ? data.orders.filter((o) => o.due).map((o) => o.id) : []))
 
-  const orders = search.due ? data.orders.filter((o) => o.due) : data.orders
+  const [q, setQ] = useState('')
+  const orders = (search.due ? data.orders.filter((o) => o.due) : data.orders)
+    .filter((o) => matchesSearch([o.projectName, o.name, ...o.lines.map((l) => l.product)].join(' '), q))
   const due = data.orders.filter((o) => o.due)
-  const edited = Object.keys(edits)
-  const autoLines = orders.flatMap((o) => o.lines.filter((l) => l.projection === 'auto' && !edits[key(o, l)]).map((l) => ({ o, l })))
   const set = (k: 'owner' | 'order' | 'due') => (v: string) =>
     navigate({ search: (s) => ({ ...s, [k]: v ? (k === 'due' ? true : Number(v)) : undefined }), replace: true })
   const active = [search.owner, search.order, search.due].filter((v) => v !== undefined).length
 
-  const shown = (o: Order, l: Line) => {
+  // What a row shows: a typed next month works out the rest at once (the same rule as on saving)
+  const shown = (o: Order, l: Line): Values | null => {
     const e = edits[key(o, l)]
-    return e ? { nm: Number(e.nm || 0), n3: Number(e.n3 || 0), cy: Number(e.cy || 0) } : { nm: l.nextMonthPacks, n3: l.next3Packs, cy: l.cyPacks }
+    if (e !== undefined && e.trim() !== '') {
+      const v = projectFrom(l.balancePacks, o.execStart, o.durationMonths, data.cycle, packsOf(Number(e), l))
+      return v ? { nm: v.nextMonthPacks, n3: v.next3Packs, cy: v.cyPacks } : null
+    }
+    return l.projection === 'none' ? null : { nm: l.nextMonthPacks, n3: l.next3Packs, cy: l.cyPacks }
+  }
+  const problem = (o: Order, l: Line) => {
+    const e = edits[key(o, l)]
+    if (e === undefined || e.trim() === '') return null
+    const n = Number(e)
+    if (!(n >= 0)) return 'Next month must be 0 or more'
+    if (packsOf(n, l) > l.balancePacks + 1e-9) return `More than the balance (${fmtNum(qtyOf(l.balancePacks, l))} ${l.unit})`
+    return null
   }
   const sums = (list: Order[]) => {
     const t = { bal: 0, nm: 0, n3: 0, cy: 0, spill: 0 }
     for (const o of list) for (const l of o.lines) {
-      const v = shown(o, l)
+      const v = shown(o, l) ?? { nm: 0, n3: 0, cy: 0 }
       t.bal += lakh(l.balancePacks, l); t.nm += lakh(v.nm, l); t.n3 += lakh(v.n3, l); t.cy += lakh(v.cy, l)
       t.spill += lakh(Math.max(0, l.balancePacks - v.cy), l)
     }
     return t
   }
-  const totals = useMemo(() => sums(orders), [orders, edits])
-  // The same checks as on saving, shown on the row while typing
-  const problem = (o: Order, l: Line) => {
-    if (!edits[key(o, l)]) return null
-    const v = shown(o, l)
-    if ([v.nm, v.n3, v.cy].some((x) => !(x >= 0))) return 'Projections must be 0 or more'
-    if (v.nm > v.n3 + 1e-9) return `Next month (${fmtNum(v.nm)}) can’t be more than the next 3 months (${fmtNum(v.n3)})`
-    if (v.cy > l.balancePacks + 1e-9) return `This year (${fmtNum(v.cy)}) is more than the balance (${fmtNum(l.balancePacks)} packs)`
-    if (v.n3 > l.balancePacks + 1e-9) return `The next 3 months (${fmtNum(v.n3)}) are more than the balance (${fmtNum(l.balancePacks)} packs)`
-    if (!data.crossesYear && v.n3 > v.cy + 1e-9) return `The next 3 months (${fmtNum(v.n3)}) can’t be more than this year (${fmtNum(v.cy)})`
-    return null
-  }
-  const problems = orders.flatMap((o) => o.lines.filter((l) => problem(o, l)).map((l) => ({ o, l })))
+  const totals = useMemo(() => sums(orders), [orders, edits]) // eslint-disable-line react-hooks/exhaustive-deps
+  const editedIn = (o: Order) => o.lines.filter((l) => edits[key(o, l)] !== undefined)
+  const changedOrders = data.orders.filter((o) => editedIn(o).length)
+  const isDone = (o: Order) => o.lines.every(saved)
 
-  const change = (o: Order, l: Line, col: Col, value: string) =>
-    setEdits((x) => {
-      const blank = l.projection === 'none'
-      const cur = x[key(o, l)] ?? { nm: blank ? '' : String(l.nextMonthPacks), n3: blank ? '' : String(l.next3Packs), cy: blank ? '' : String(l.cyPacks) }
-      return { ...x, [key(o, l)]: { ...cur, [col]: value } }
-    })
-  const undo = (k: string) => setEdits((x) => { const n = { ...x }; delete n[k]; return n })
-  const save = async (entries: Parameters<typeof saveProjectionsFn>[0]['data']['entries'], done: string, clear?: string[]) => {
-    setBusy(true); setError(null); setMenu(null)
+  // One order at once: typed products are saved, the others confirm their automatic values
+  const entriesFor = (o: Order) => {
+    const out: Parameters<typeof saveProjectionsFn>[0]['data']['entries'] = []
+    for (const l of o.lines) {
+      const e = edits[key(o, l)]
+      if (e !== undefined && e.trim() !== '') out.push({ opportunityId: o.id, productId: l.productId, action: 'save', nextMonthPacks: packsOf(Number(e), l) })
+      else if (saved(l)) continue
+      else if (l.auto) out.push({ opportunityId: o.id, productId: l.productId, action: 'confirm' })
+      else throw new Error(`${o.projectName} › ${o.name} · ${l.product}: type next month, or set the execution start and duration`)
+    }
+    return out
+  }
+  const run = async (entries: Parameters<typeof saveProjectionsFn>[0]['data']['entries'], done: string, clear: Order[]) => {
+    setBusy(true); setError(null)
     try {
-      await saveProjectionsFn({ data: { entries } })
-      setEdits((x) => { const n = { ...x }; for (const k of clear ?? []) delete n[k]; return n })
+      if (entries.length) await saveProjectionsFn({ data: { entries } })
+      setEdits((x) => { const n = { ...x }; for (const o of clear) for (const l of o.lines) delete n[key(o, l)]; return n })
       toast(done)
       await router.invalidate()
     } catch (e) { setError((e as Error).message) } finally { setBusy(false) }
   }
-  const saveAll = () => {
-    const entries = edited.map((k) => {
-      const [oid, pid] = k.split(':').map(Number)
-      const e = edits[k]
-      return { opportunityId: oid, productId: pid, action: 'save' as const, nextMonthPacks: Number(e.nm || 0), next3Packs: Number(e.n3 || 0), cyPacks: Number(e.cy || 0) }
-    })
-    return save(entries, `${entries.length} ${entries.length === 1 ? 'projection' : 'projections'} saved`, edited)
+  const saveOrders = (list: Order[], done: string) => {
+    try {
+      const bad = list.flatMap((o) => o.lines.filter((l) => problem(o, l)).map((l) => `${o.projectName} › ${o.name} · ${l.product}: ${problem(o, l)}`))
+      if (bad.length) throw new Error(bad[0])
+      return run(list.flatMap(entriesFor), done, list)
+    } catch (e) { setError((e as Error).message) }
   }
-  const confirmAll = () => save(autoLines.map(({ o, l }) => ({ opportunityId: o.id, productId: l.productId, action: 'confirm' as const })),
-    `${autoLines.length} automatic ${autoLines.length === 1 ? 'projection' : 'projections'} confirmed`)
+  const resetOrder = (o: Order) => run(o.lines.filter(saved).map((l) => ({ opportunityId: o.id, productId: l.productId, action: 'reset' as const })), 'Back to the automatic projection', [o])
+  const remaining = orders.filter((o) => !isDone(o) && !editedIn(o).length && o.lines.every((l) => saved(l) || l.auto))
   const toggle = (id: number) => setOpen((s) => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n })
   const setWindow = async (mode: string) => {
     try { await setProjectionWindowFn({ data: { mode: mode as never } }); toast('Projection window updated'); await router.invalidate() }
@@ -133,60 +137,34 @@ function Projections() {
   const windowInfo = data.mode === 'open' ? <><Badge text="Open" kind="good" /> opened by the admin</>
     : data.mode === 'closed' ? <><Badge text="Closed" kind="bad" /> closed by the admin</>
     : data.state === 'open' ? <><Badge text="Open" kind="good" /> until {dayMonth(data.windowTo)}</>
-    : data.state === 'manager' ? <><Badge text="Managers only" kind="warn" /> today ({dayMonth(data.managerDay)}) — closed for salespeople</>
+    : data.state === 'manager' ? <><Badge text="Managers only" kind="warn" /> today ({dayMonth(data.managerDay)})</>
     : <><Badge text="Frozen" kind="open" /> next window 22–25 {mon(nextWindow)}</>
   const byOwner = manager ? [...new Set(due.map((o) => o.ownerName))].map((n) => `${n} ${due.filter((o) => o.ownerName === n).length}`).join(' · ') : ''
+  const amount = (packs: number | null, l: Line) => packs == null ? <span className="muted">–</span>
+    : <><span className="packs" title={`${fmtNum(packs)} ${l.packType || 'packs'}`}>{fmtNum(qtyOf(packs, l))} <span className="unit">{l.unit}</span></span><span className="lakh">₹{rupees(lakh(packs, l))} L</span></>
 
-  const cell = (o: Order, l: Line, col: Col) => {
-    const e = edits[key(o, l)]
-    const v = shown(o, l)[col]
-    return (
-      <td className={`num pcell ${edit ? 'in' : ''}`}>
-        {edit
-          ? <input aria-label={`${col === 'nm' ? 'Next month' : col === 'n3' ? 'Next 3 months' : 'This year'}, ${o.projectName} › ${o.name}, ${l.product}`} type="number" min={0} step="any"
-            value={e ? e[col] : l.projection === 'none' ? '' : String(l[FIELD[col]])} placeholder={l.projection === 'none' ? '–' : undefined}
-            onChange={(ev) => change(o, l, col, ev.target.value)} />
-          : <span className="packs">{l.projection === 'none' ? '–' : fmtNum(v)}</span>}
-        <span className="lakh">₹{fmtNum(lakh(v, l))} L</span>
-      </td>
+  const orderAction = (o: Order) => {
+    const changed = editedIn(o).length > 0
+    if (!edit) return o.due ? <Badge text="Not confirmed" kind="warn" /> : <Badge text="Done" kind="good" />
+    if (changed) return <button type="button" className="primary small" disabled={busy} onClick={() => saveOrders([o], 'Projection saved')}>Save ✓</button>
+    if (isDone(o)) return (
+      <span className="pdone"><Badge text="✓ Done" kind="good" />
+        {o.lines.some((l) => l.auto) ? <button type="button" className="link small" disabled={busy} title="Go back to the automatic values" onClick={() => resetOrder(o)}>↺</button> : null}</span>
     )
-  }
-  const status = (o: Order, l: Line) => {
-    const k = key(o, l)
-    const st = edits[k] ? 'changed' : l.projection
-    const ic = ICON[st] ?? ICON.none
-    const who = l.saved && st !== 'changed' ? `${l.saved.by || 'Automatic'} · ${fmtDate(l.saved.at)}` : ''
-    if (st === 'changed') return <span className="pstat"><span className="pi changed" title={ic.label}>{ic.icon}</span>
-      <button type="button" className="pi-act" title="Undo the change" onClick={() => undo(k)}>↺</button></span>
-    if (st === 'auto' && edit) return <button type="button" className="pi auto" title="Auto — click to confirm" disabled={busy}
-      onClick={() => save([{ opportunityId: o.id, productId: l.productId, action: 'confirm' }], 'Confirmed')}>{ic.icon}</button>
-    const canReset = edit && (st === 'confirmed' || st === 'manual') && l.auto
-    return (
-      <span className="pstat">
-        <button type="button" className={`pi ${ic.cls}`} title={who ? `${ic.label} · ${who}` : ic.label} onClick={() => setMenu(menu === k ? null : k)}>{ic.icon}</button>
-        {menu === k ? (
-          <div className="pmenu" role="dialog">
-            <strong>{ic.label}</strong>{who ? <div className="hint">{who}</div> : null}
-            {canReset ? <button type="button" className="link" disabled={busy}
-              onClick={() => save([{ opportunityId: o.id, productId: l.productId, action: 'reset' }], 'Back to the automatic projection')}>Reset to auto</button> : null}
-          </div>
-        ) : null}
-      </span>
-    )
+    return <button type="button" className="small" disabled={busy} title="Accept these numbers for every product of this order" onClick={() => saveOrders([o], 'Confirmed')}>✓ Looks right</button>
   }
 
   return (
-    <div onClick={() => menu && setMenu(null)}>
-      <PageHead title="Projections">
-        {edit ? <>
-          <button type="button" onClick={confirmAll} disabled={busy || !autoLines.length} title="Confirms every automatic projection you haven’t changed">
-            Confirm all auto ({autoLines.length})</button>
-          <button type="button" className="primary" onClick={saveAll} disabled={busy || !edited.length || problems.length > 0}
-            title={problems.length ? 'Fix the rows marked in red first' : undefined}>Save all ({edited.length})</button>
-        </> : null}
+    <div>
+      <PageHead title="Projections" info="Type only next month for a product (or leave it); the rest of its balance is spread evenly over the execution months left. ✓ Looks right accepts the whole order. Orders nobody confirms keep the automatic values when the window closes.">
+        {edit && changedOrders.length ? <button type="button" className="primary" disabled={busy} onClick={() => saveOrders(changedOrders, 'Projections saved')}>Save all changes ({changedOrders.length})</button> : null}
+        {edit ? <button type="button" onClick={() => saveOrders(remaining, `${remaining.length} ${remaining.length === 1 ? 'order' : 'orders'} confirmed`)} disabled={busy || !remaining.length}
+          title="Accept the automatic numbers for every order not done yet">✓ All remaining ({remaining.length})</button> : null}
       </PageHead>
       <div className="pinfo">
         <strong>{fmtMonth(data.cycle)} projection</strong> <span className="muted">· made {dayMonth(data.windowFrom)}–{dayMonth(data.windowTo)} ·</span> {windowInfo}
+        {due.length ? <span className="warn-text"> · {due.length} {due.length === 1 ? 'order' : 'orders'} {edit ? 'to do' : 'not confirmed'}{byOwner ? ` (${byOwner})` : ''}</span>
+          : data.orders.length ? <span className="good-text"> · all done</span> : null}
         {meta.user.role === 'admin' ? (
           <label className="pwin">Window{' '}
             <select value={data.mode} onChange={(e) => setWindow(e.target.value)}>
@@ -194,23 +172,18 @@ function Projections() {
             </select></label>
         ) : null}
       </div>
-      {due.length ? (
-        <div className="warn-box">
-          <strong>{due.length} {due.length === 1 ? 'order' : 'orders'} {edit ? 'still to confirm or enter' : 'not confirmed — the automatic values are used'}</strong>
-          {byOwner ? <> · {byOwner}</> : null}
-          {!search.due ? <> · <button type="button" className="link" onClick={() => set('due')('1')}>Show only these</button></> : null}
-        </div>
-      ) : data.orders.length ? <div className="ok-box">All projections for {fmtMonth(data.cycle)} are done.</div> : null}
-      <div className="toolbar">
-        <button type="button" onClick={() => setShowFilters((v) => !v)} aria-expanded={showFilters}>
-          Filters{active ? <span className="count">{active}</span> : null} {showFilters ? '▴' : '▾'}
-        </button>
+      <ListToolbar search={{ value: q, onChange: setQ, placeholder: 'Search project, opportunity, product…' }}
+        summary={q || active ? `${orders.length} of ${data.orders.length} orders` : `${data.orders.length} orders`}>
+        <FiltersButton open={showFilters} onToggle={() => setShowFilters((v) => !v)} count={active} />
         {active ? <Link to="/projections" search={{}}>Clear filters</Link> : null}
+        <span className="seg" role="group" aria-label="View">
+          <Link to="/projections" search={(s) => ({ ...s, view: undefined })} className={full ? '' : 'on'}>Entry</Link>
+          <Link to="/projections" search={(s) => ({ ...s, view: 'full' as const })} className={full ? 'on' : ''} title="Next month, next 3 months, this year and spill over (read-only)">Full view</Link>
+        </span>
+        {due.length && !search.due ? <button type="button" onClick={() => set('due')('1')}>Only to do</button> : null}
         <button type="button" onClick={() => setOpen(new Set(orders.map((o) => o.id)))}>Expand all</button>
         <button type="button" onClick={() => setOpen(new Set())}>Collapse all</button>
-        {edited.length ? <span className="warn-text">{edited.length} unsaved {edited.length === 1 ? 'change' : 'changes'}</span> : null}
-        {problems.length ? <span className="danger-text">{problems.length} {problems.length === 1 ? 'row needs' : 'rows need'} fixing: {problems.slice(0, 2).map(({ o, l }) => `${o.projectName} › ${o.name} · ${l.product}`).join('; ')}{problems.length > 2 ? '…' : ''}</span> : null}
-      </div>
+      </ListToolbar>
       {showFilters ? (
         <div className="card filter-panel"><div className="filters">
           {manager ? <Field name="owner" label="Salesperson" type="select" placeholder="Everyone" value={search.owner ?? ''} onChange={set('owner')}
@@ -218,7 +191,7 @@ function Projections() {
           <Field name="order" label="Order" type="select" placeholder="All orders" value={search.order ?? ''} onChange={set('order')}
             options={data.orders.map((o) => [o.id, `${o.projectName} › ${o.name}`] as [number, string])} />
           <Field name="due" label="Show" type="select" noBlank value={search.due ? '1' : ''} onChange={set('due')}
-            options={[['', 'All orders'], ['1', 'Not confirmed only']]} />
+            options={[['', 'All orders'], ['1', 'To do only']]} />
         </div></div>
       ) : null}
       <ErrorBox error={error} />
@@ -226,12 +199,15 @@ function Projections() {
         <div className="proj-scroll"><table className="projections">
           <thead><tr>
             <th>Order / product</th>
-            <th className="num">Balance<div className="sub">packs · ₹ L</div></th>
-            <th className="num in">Next month<div className="sub">{fmtMonth(data.cycle)}</div></th>
-            <th className="num in">Next 3 months<div className="sub">{n3Label}</div></th>
-            <th className="num in">This year<div className="sub">{cyLabel}</div></th>
-            <th className="num">Spill over<div className="sub">after {y}</div></th>
-            <th className="pcol" />
+            <th className="pexec">Execution<div className="sub">start · duration</div></th>
+            <th className="num">Balance</th>
+            <th className={`num ${edit ? 'in' : ''}`}>Next month<div className="sub">{fmtMonth(data.cycle)}</div></th>
+            <th className="num">Next 3 months<div className="sub">{n3Label}</div></th>
+            {full ? <>
+              <th className="num">This year<div className="sub">{cyLabel}</div></th>
+              <th className="num">Spill over<div className="sub">after {y}</div></th>
+            </> : null}
+            <th className="pact" />
           </tr></thead>
           {orders.map((o) => {
             const t = sums([o])
@@ -243,44 +219,60 @@ function Projections() {
                     <span className="caret">{isOpen ? '▾' : '▸'}</span>
                     <Link to="/projects/$id" params={{ id: o.projectId }} onClick={(e) => e.stopPropagation()}><strong>{o.projectName}</strong></Link>
                     {' › '}<Link to="/oih/$id" params={{ id: o.id }} onClick={(e) => e.stopPropagation()}>{o.name}</Link>
-                    {manager ? <span className="muted"> · {o.ownerName}</span> : null}
-                    {' '}<button type="button" className={`chip ${o.execStart && o.durationMonths ? '' : 'warn'}`} onClick={(e) => { e.stopPropagation(); setExecFor(o) }}
-                      title="Execution start and duration: the automatic projection is worked out from these">
-                      {o.execStart && o.durationMonths ? `${fmtMonth(o.execStart)} · ${fmtNum(o.durationMonths)} m ✎` : 'Set execution ▸'}</button>
                     {o.oihStatus !== 'active' ? <> <Badge text={OIH_LABEL[o.oihStatus]} kind={oihKind(o.oihStatus)} /></> : null}
-                    {' '}<button type="button" className="link small" onClick={(e) => { e.stopPropagation(); setHistory(o.id) }}>History</button>
                   </td>
-                  <td className="num">₹{fmtNum(t.bal)} L</td><td className="num">₹{fmtNum(t.nm)} L</td><td className="num">₹{fmtNum(t.n3)} L</td>
-                  <td className="num">₹{fmtNum(t.cy)} L</td><td className="num">₹{fmtNum(t.spill)} L</td>
-                  <td className="pcol">{o.due ? <span className="pi none" title="Not confirmed yet">!</span> : <span className="pi confirmed" title="Done">✓</span>}</td>
+                  <td className="pexec" onClick={(e) => e.stopPropagation()}>
+                    <button type="button" className={`chip ${o.execStart && o.durationMonths ? '' : 'warn'}`} onClick={() => setExecFor(o)}
+                      title="Execution start and duration: the automatic projection is worked out from these. Click to change.">
+                      {o.execStart && o.durationMonths ? `${fmtMonth(o.execStart)} · ${fmtNum(o.durationMonths)} m` : 'Set ▸'}</button>
+                  </td>
+                  <td className="num">₹{rupees(t.bal)} L</td><td className="num">₹{rupees(t.nm)} L</td><td className="num">₹{rupees(t.n3)} L</td>
+                  {full ? <><td className="num">₹{rupees(t.cy)} L</td><td className="num">₹{rupees(t.spill)} L</td></> : null}
+                  <td className="pact" onClick={(e) => e.stopPropagation()}>{orderAction(o)}</td>
                 </tr>
                 {isOpen ? o.lines.map((l) => {
+                  const k = key(o, l)
                   const v = shown(o, l)
-                  const spill = Math.max(0, l.balancePacks - v.cy)
+                  const err = problem(o, l)
+                  const typed = edits[k] !== undefined
                   return (
-                    <tr key={key(o, l)} className={problem(o, l) ? 'invalid' : edits[key(o, l)] ? 'edited' : undefined}>
-                      <td className="pprod" title={`${l.sapCode ? `SAP ${l.sapCode} · ` : ''}₹${fmtNum(l.pricePerPack)} per pack`}>
+                    <tr key={k} className={err ? 'invalid' : typed ? 'edited' : undefined}>
+                      <td className="pprod" title={`${l.sapCode ? `SAP ${l.sapCode} · ` : ''}₹${rupees(l.pricePerPack)} per pack`}>
                         {l.product}<span className="muted"> · {fmtNum(l.packSize)} {l.unit} {l.packType}</span>
-                        {problem(o, l) ? <div className="danger-text perr">{problem(o, l)}</div> : null}</td>
-                      <td className="num pcell"><span className="packs">{fmtNum(l.balancePacks)}</span><span className="lakh">₹{fmtNum(lakh(l.balancePacks, l))} L</span></td>
-                      {cell(o, l, 'nm')}{cell(o, l, 'n3')}{cell(o, l, 'cy')}
-                      <td className="num pcell"><span className="packs">{fmtNum(spill)}</span><span className="lakh">₹{fmtNum(lakh(spill, l))} L</span></td>
-                      <td className="pcol" onClick={(e) => e.stopPropagation()}>{status(o, l)}</td>
+                        {l.projection === 'manual' && !typed ? <span className="muted" title={l.saved ? `Typed by ${l.saved.by} · ${fmtDate(l.saved.at)}` : 'Typed'}> ✎</span> : null}
+                        {err ? <div className="danger-text perr">{err}</div> : null}</td>
+                      <td className="pexec" />
+                      <td className="num pcell">{amount(l.balancePacks, l)}</td>
+                      <td className={`num pcell ${edit ? 'in' : ''}`}>
+                        {edit
+                          ? <span className="pin">
+                              <input aria-label={`Next month, ${o.projectName} › ${o.name}, ${l.product}`} type="number" min={0} step="any"
+                                value={typed ? edits[k] : l.projection === 'none' ? '' : String(qtyOf(l.nextMonthPacks, l))} placeholder={l.projection === 'none' ? 'type' : undefined}
+                                onChange={(ev) => setEdits((x) => ({ ...x, [k]: ev.target.value }))} />
+                              <span className="unit">{l.unit}</span>
+                              {typed ? <button type="button" className="pi-act" title="Undo" onClick={() => setEdits((x) => { const n = { ...x }; delete n[k]; return n })}>↺</button> : null}
+                            </span>
+                          : <span className="packs">{v ? `${fmtNum(qtyOf(v.nm, l))} ${l.unit}` : '–'}</span>}
+                        {typed && v && Number(edits[k]) > 0 && qtyOf(v.nm, l) !== Number(edits[k])
+                          ? <span className="lakh" title="Billed in whole packs">→ {fmtNum(v.nm)} {l.packType || 'packs'} = {fmtNum(qtyOf(v.nm, l))} {l.unit}</span> : null}
+                        <span className="lakh">{v ? `₹${rupees(lakh(v.nm, l))} L` : ''}</span>
+                      </td>
+                      <td className="num pcell">{amount(v ? v.n3 : null, l)}</td>
+                      {full ? <>
+                        <td className="num pcell">{amount(v ? v.cy : null, l)}</td>
+                        <td className="num pcell">{amount(v ? Math.max(0, l.balancePacks - v.cy) : null, l)}</td>
+                      </> : null}
+                      <td className="pact" />
                     </tr>
                   )
                 }) : null}
               </tbody>
             )
           })}
-          <tfoot><tr><td>Total</td><td className="num">₹{fmtNum(totals.bal)} L</td><td className="num">₹{fmtNum(totals.nm)} L</td>
-            <td className="num">₹{fmtNum(totals.n3)} L</td><td className="num">₹{fmtNum(totals.cy)} L</td><td className="num">₹{fmtNum(totals.spill)} L</td><td /></tr></tfoot>
+          <tfoot><tr><td>Total</td><td /><td className="num">₹{rupees(totals.bal)} L</td><td className="num">₹{rupees(totals.nm)} L</td>
+            <td className="num">₹{rupees(totals.n3)} L</td>{full ? <><td className="num">₹{rupees(totals.cy)} L</td><td className="num">₹{rupees(totals.spill)} L</td></> : null}<td /></tr></tfoot>
         </table></div>
       )}
-      <p className="hint plegend">
-        {(['auto', 'confirmed', 'manual', 'frozen', 'changed', 'none'] as const).map((k) => <span key={k}><span className={`pi ${ICON[k].cls}`}>{ICON[k].icon}</span> {ICON[k].label}</span>)}
-      </p>
-      <p className="hint">Auto = the balance spread evenly over the execution months still to come; it follows billing until it is confirmed or the window closes.</p>
-      {history ? <HistoryDialog id={history} onClose={() => setHistory(null)} /> : null}
       {execFor ? <ExecutionDialog order={execFor} onClose={() => setExecFor(null)} onSaved={async () => { setExecFor(null); await router.invalidate() }} /> : null}
     </div>
   )
@@ -305,26 +297,6 @@ function ExecutionDialog({ order: o, onClose, onSaved }: { order: Order; onClose
         <ErrorBox error={error} />
         <div className="form-actions"><button type="button" onClick={onClose}>Cancel</button><button type="submit" className="primary" disabled={busy}>Save</button></div>
       </form>
-    </Modal>
-  )
-}
-
-function HistoryDialog({ id, onClose }: { id: number; onClose: () => void }) {
-  const [order, setOrder] = useState<OrderDetail | null>(null)
-  const [error, setError] = useState<string | null>(null)
-  useEffect(() => { getOrderFn({ data: { id } }).then(setOrder, (e) => setError((e as Error).message)) }, [id])
-  const how = (s: string) => (s === 'confirmed' ? 'Auto, confirmed' : s === 'auto' ? 'Auto, fixed at the close' : 'Typed')
-  return (
-    <Modal title={`Projection history${order ? ` · ${order.projectName} › ${order.name}` : ''}`} onClose={onClose}>
-      <ErrorBox error={error} />
-      {!order ? (error ? null : <p className="muted">Loading…</p>) : order.projections.length ? (
-        <table className="lines"><thead><tr><th>For</th><th>Product</th><th className="num">Next month</th><th className="num">Next 3 months</th><th className="num">This year</th><th>How</th><th>By</th></tr></thead>
-          <tbody>{order.projections.map((p) => (
-            <tr key={p.id}><td>{fmtMonth(p.cycle || p.month)}</td><td>{p.productName}</td><td className="num">{fmtNum(p.nextMonthPacks)}</td>
-              <td className="num">{fmtNum(p.next3Packs)}</td><td className="num">{fmtNum(p.cyPacks)}</td>
-              <td>{how(p.source)}</td><td className="muted">{p.userName ?? '–'}<div className="hint">{fmtDate(p.createdAt)}</div></td></tr>
-          ))}</tbody></table>
-      ) : <p className="muted">No projections saved yet.</p>}
     </Modal>
   )
 }

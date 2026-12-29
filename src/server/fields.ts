@@ -21,7 +21,7 @@ export const ENTITIES = {
   project: {
     name: req(200, 'Project name'), accountId: ref('Account', true), projectTypeId: ref('Project type', true), costCr: n('Project cost (₹ Cr)', true),
     businessSegmentId: ref('Business segment', true), subSegmentId: ref('Business sub-segment', true), epcId: ref(),
-    projectStatusId: ref(), location: t(200), city: t(80), state: t(80), contactName: t(), contactPhone: t(40, 'Contact number'), remarks: t(4000),
+    projectStatusId: ref(), location: req(200, 'Location'), city: t(80), state: t(80), contactName: t(), contactPhone: t(40, 'Contact number'), remarks: t(4000),
   },
   opportunity: {
     name: req(120, 'Opportunity name'), salesStatusId: ref('Sales status', true), expectedConv: month('Expected conversion month'),
@@ -34,7 +34,7 @@ export const ENTITIES = {
   },
   company: {
     name: req(200, 'Name'), city: t(80), state: t(80), remarks: t(4000), accountType: t(40), coverage: t(40),
-    focusedSector: t(40), hoLocation: t(), roLocation: t(), annualTurnoverCr: n('Annual turnover'), sapCustomerCode: t(40, 'SAP customer code'),
+    focusedSector: t(40), sapCustomerCode: t(40, 'SAP customer code'), paymentTermId: ref('Payment terms'),
   },
   contact: { name: req(120, 'Contact name'), designation: t(120), phone: t(40), email: t(200) },
   product: {

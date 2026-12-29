@@ -4,7 +4,7 @@ import { PageHead } from '../../components/PageHead.tsx'
 import { StateCityFields } from '../../components/StateCity.tsx'
 import { Badge, ErrorBox, Field, Loading, Modal, Table, useFeedback, useSubmit } from '../../components/ui.tsx'
 import { createUserFn, listUsersFn, updateSettingsFn, updateUserFn } from '../../lib/api.ts'
-import { clustersOf, useMeta } from '../../lib/session.ts'
+import { clustersOf, mastersOf, useMeta } from '../../lib/session.ts'
 
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December']
 
@@ -41,7 +41,7 @@ function Admin() {
       </PageHead>
       <div className="section">
         <h2>Team</h2>
-        <Table rows={users} onRow={setEditing} columns={[
+        <Table rows={users} onRow={setEditing} search={{ placeholder: 'Search name, email, cluster…', text: (u) => [u.name, u.email, u.role, u.region, u.cluster, u.territory, u.city, u.state].join(' ') }} columns={[
           { label: 'Name', render: (u) => <strong>{u.name}</strong> },
           { label: 'Email', render: (u) => u.email },
           { label: 'Role', render: (u) => <Badge text={u.role} kind={u.role === 'admin' ? 'warn' : ''} /> },
@@ -60,6 +60,8 @@ function Admin() {
             <Field name="company_name" label="Workspace name" required defaultValue={meta.settings.company_name} />
             <Field name="fy_start_month" label="Financial year starts in" type="select" noBlank defaultValue={meta.settings.fy_start_month}
               options={MONTHS.map((m, i) => [i + 1, m] as [number, string])} hint='Used by reports that count from the start of the financial year' />
+            <Field name="specified_funnel" label="Dashboard: specified funnel counts" type="select" noBlank defaultValue={meta.settings.specified_funnel ?? 'handled'}
+              options={[['handled', 'Open opportunities handled by specifications (Yes)'], ['status', 'Open opportunities whose specification status counts as specified (Masters)']]} />
           </div>
           <ErrorBox error={settings.error} />
           <div className="form-actions"><button className="primary" type="submit" disabled={settings.busy}>Save settings</button></div>
@@ -75,7 +77,12 @@ function Admin() {
 
 function UserDialog({ user, clusters, onClose, onSaved }: { user: Partial<U>; clusters: string[]; onClose: () => void; onSaved: () => void }) {
   const { toast } = useFeedback()
+  const meta = useMeta()
   const isNew = !user.id
+  const territories = mastersOf(meta, 'territory')
+  const [territory, setTerritory] = useState(user.territory ?? '')
+  const t = territories.find((x) => x.name === territory)
+  const territoryCluster = t?.parentId ? meta.masters.find((m) => m.id === t.parentId)?.name ?? '' : ''
   const { busy, error, onSubmit } = useSubmit(async (data) => {
     if (!data.password) delete data.password
     if (isNew) await createUserFn({ data })
@@ -93,8 +100,12 @@ function UserDialog({ user, clusters, onClose, onSaved }: { user: Partial<U>; cl
           <Field name="role" label="Role" type="select" noBlank defaultValue={user.role ?? 'sales'}
             options={[['sales', 'Sales — sees own projects'], ['manager', 'Manager — sees all projects'], ['admin', 'Admin — manager + masters + team']]} />
           <Field name="region" label="Region" placeholder="e.g. WEST1" defaultValue={user.region} />
-          <Field name="cluster" label="Cluster" placeholder="e.g. MUMBAI" list="clusters" defaultValue={user.cluster} />
-          <Field name="territory" label="Territory" placeholder="e.g. CS_Navi Mumbai" defaultValue={user.territory} />
+          <Field name="territory" label="Territory" type="select" placeholder="— none —" value={territory} onChange={setTerritory}
+            options={territories.filter((t) => t.active || t.name === user.territory).map((t) => [t.name, `${t.name}${t.active ? '' : ' (inactive)'}`] as [string, string])}
+            hint="Masters → Territories. It also sets the cluster." />
+          {territory
+            ? <div className="field"><label>Cluster</label><div className="readonly-value">{territoryCluster || '–'}</div><input type="hidden" name="cluster" value={territoryCluster} /></div>
+            : <Field name="cluster" label="Cluster" placeholder="e.g. MUMBAI" list="clusters" defaultValue={user.cluster} />}
           <StateCityFields state={user.state} city={user.city} />
           <p className="hint wide" style={{ margin: 0 }}>State and city: the default for this person’s new projects and directory entries.</p>
           <Field name="password" label={isNew ? 'Temporary password' : 'Reset password'} type="password" required={isNew} autoComplete="new-password"

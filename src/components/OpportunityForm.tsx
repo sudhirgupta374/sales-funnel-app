@@ -1,9 +1,10 @@
 import { useState } from 'react'
 import { CompanySelect, SimilarWarning, isApplicatorPartner, isDistributorPartner, useSimilar, type CompanyOption } from './Companies.tsx'
-import { ErrorBox, Field, Modal, fmtNum, thisMonth, useFeedback, useSubmit } from './ui.tsx'
+import { ErrorBox, Field, Modal, MonthPicker, fmtNum, thisMonth, useFeedback, useSubmit } from './ui.tsx'
 import { addCompetitorFn, createOpportunityFn, similarCompetitorsFn, updateOpportunityFn, winOpportunityFn } from '../lib/api.ts'
 import { areasValueL, balanceOf } from '../lib/award.ts'
 import { AreasGrid, fromDetail, toPayload, type Area } from './AreasEditor.tsx'
+import { addMonths } from '../lib/oih.ts'
 import { POSITIONS, STAGE_LABEL, reasonFits, type Stage } from '../lib/masters.ts'
 import { masterById, masterName, masterOptions, mastersOf, useMeta } from '../lib/session.ts'
 import type { BalanceChoice, OpportunityDetail } from '../server/services.ts'
@@ -22,6 +23,8 @@ export function OpportunityForm({ projectId, opportunity: o, companies: initialC
   const [companies, setCompanies] = useState(initialCompanies)
   const added = (c: CompanyOption) => setCompanies((list) => [...list, c])
   const [competitors, setCompetitors] = useState<number[]>(o?.competitorIds ?? [])
+  const [noCompetitor, setNoCompetitor] = useState(!!o?.noCompetitor)
+  const pickCompetitor = (id: number, on: boolean) => { setNoCompetitor(false); setCompetitors((list) => (on ? [...list, id] : list.filter((x) => x !== id))) }
   const [applicatorId, setApplicatorId] = useState(o?.applicatorId ?? null)
   const [distributorId, setDistributorId] = useState(o?.distributorId ?? null)
   const defaultStatus = String(mastersOf(meta, 'salesStatus').find((s) => s.locked && s.tag === 'open')?.id ?? '')
@@ -31,6 +34,7 @@ export function OpportunityForm({ projectId, opportunity: o, companies: initialC
     .filter((c) => c.active || competitors.includes(c.id))
 
   const { busy, error, onSubmit } = useSubmit(async (data) => {
+    if (!noCompetitor && !competitors.length) throw new Error('Mark at least one competitor (or tick “No competitor”)')
     const saved = isNew
       ? await createOpportunityFn({ data: { parentId: projectId, input: data } })
       : await updateOpportunityFn({ data: { id: o!.id, input: data } })
@@ -45,31 +49,34 @@ export function OpportunityForm({ projectId, opportunity: o, companies: initialC
         {isNew ? <>
           <Field name="salesStatusId" label="Sales status" type="select" noBlank required defaultValue={defaultStatus}
             options={masterOptions(meta, 'salesStatus', null, (s) => s.tag === 'open')} />
-          <Field name="expectedConv" label="Expected conversion month" type="month" required />
+          <Field name="expectedConv" label="Expected conversion month" type="month" required defaultValue={addMonths(thisMonth(), 2)} />
         </> : null}
         <Field name="specHandled" label="Handled by specifications" type="select" noBlank required options={YES_NO} defaultValue={o?.specHandled ? 'yes' : 'no'} />
         <Field name="specStatusId" label="Specification status" type="select" options={masterOptions(meta, 'specStatus', o?.specStatusId)} defaultValue={o?.specStatusId} />
-        <CompanySelect kind="partner" name="applicatorId" label="PA / Applicator (default for areas)" value={applicatorId} onChange={setApplicatorId} options={companies} onAdded={added}
+        <CompanySelect kind="partner" name="applicatorId" label="PA / Applicator" value={applicatorId} onChange={setApplicatorId} options={companies} onAdded={added}
           filter={isApplicatorPartner} preset={{ isApplicator: true }} />
         <CompanySelect kind="partner" name="distributorId" label="PBA / Distributor" value={distributorId} onChange={setDistributorId} options={companies} onAdded={added}
           filter={isDistributorPartner} preset={{ isDistributor: true }} />
         <div className="field wide">
-          <label>Make list / major competitors</label>
+          <label>Make list / major competitors *</label>
           <input type="hidden" name="competitorIds" value={competitors.join(',')} />
-          {competitorList.length ? (
-            <div className="chips">
-              {competitorList.map((c) => (
-                <label key={c.id} className={`chip ${competitors.includes(c.id) ? 'on' : ''}`}>
-                  <input type="checkbox" checked={competitors.includes(c.id)}
-                    onChange={(e) => setCompetitors((list) => e.target.checked ? [...list, c.id] : list.filter((x) => x !== c.id))} />
-                  {c.name}
-                </label>
-              ))}
-            </div>
-          ) : <div className="hint">No competitors in the master yet.</div>}
+          <input type="hidden" name="noCompetitor" value={noCompetitor ? 'yes' : ''} />
+          <div className="chips">
+            <label className={`chip none-chip ${noCompetitor ? 'on' : ''}`}>
+              <input type="checkbox" checked={noCompetitor} onChange={(e) => { setNoCompetitor(e.target.checked); if (e.target.checked) setCompetitors([]) }} />
+              No competitor
+            </label>
+            {competitorList.map((c) => (
+              <label key={c.id} className={`chip ${competitors.includes(c.id) ? 'on' : ''}`}>
+                <input type="checkbox" checked={competitors.includes(c.id)} onChange={(e) => pickCompetitor(c.id, e.target.checked)} />
+                {c.name}
+              </label>
+            ))}
+          </div>
+          <div className="hint">Mark at least one competitor, or “No competitor”.</div>
           <button type="button" className="link" style={{ marginTop: 6 }} onClick={() => setAddingComp(true)}>+ New competitor</button>
           {addingComp ? <CompetitorDialog onClose={() => setAddingComp(false)}
-            onCreated={(c) => { setAddedComps((l) => [...l, c]); setCompetitors((l) => [...l, c.id]) }} /> : null}
+            onCreated={(c) => { setAddedComps((l) => [...l, c]); pickCompetitor(c.id, true) }} /> : null}
         </div>
         <Field name="remarks" label="Remarks" type="textarea" wide defaultValue={o?.remarks} />
       </div>
@@ -105,6 +112,12 @@ export function StatusForm({ opportunity: o, onSaved, onCancel }: { opportunity:
   const [r3, setR3] = useState(str(o.reason3Id))
   const pickMain = (set: (v: string) => void) => (v: string) => { set(v); if (r2 === v) setR2(''); if (r3 === v) setR3('') }
   const pickR2 = (v: string) => { setR2(v); if (r3 === v) setR3('') }
+  // Positions: the competitor's starts at L2 when we are L1, at L1 when we are L2 or lower (changeable)
+  const [ourPos, setOurPos] = useState(o.ourPosition || '')
+  const [compPos, setCompPos] = useState(o.competitorPosition || '')
+  const pickOurPos = (v: string) => { setOurPos(v); setCompPos(v === 'L1' ? 'L2' : /^L\d$/.test(v) ? 'L1' : v ? 'Not known' : '') }
+  const marked = o.competitorIds.map((id) => ({ id, name: masterName(meta, id) })).filter((c) => c.name)
+  const [against, setAgainst] = useState(o.againstUnknown ? 'unknown' : o.againstCompetitorId && o.competitorIds.includes(o.againstCompetitorId) ? String(o.againstCompetitorId) : marked.length === 1 ? String(marked[0].id) : '')
   const [awarded, setAwarded] = useState<Area[]>(() => fromDetail(o))
   const [rest, setRest] = useState<BalanceChoice | ''>('')
   const [restConv, setRestConv] = useState(nextMonth())
@@ -140,7 +153,8 @@ export function StatusForm({ opportunity: o, onSaved, onCancel }: { opportunity:
         {stage === 'open'
           ? <Field name="expectedConv" label="Expected conversion month" type="month" required defaultValue={o.expectedConv} />
           : stage !== 'dropped'
-            ? <Field name="outcomeMonth" label={stage === 'won' ? 'Won month' : 'Lost month'} type="month" required defaultValue={o.outcomeMonth || thisMonth()} />
+            ? <Field name="outcomeMonth" label={stage === 'won' ? 'Won month' : 'Lost month'} type="month" required max={thisMonth()}
+              defaultValue={o.outcomeMonth && o.outcomeMonth <= thisMonth() ? o.outcomeMonth : thisMonth()} hint="This month or earlier" />
             : null}
         {stage === 'won' || stage === 'lost'
           ? <Field name="quotationValueL" label="Quotation value (₹ L)" type="number" required defaultValue={o.quotationValueL ?? undefined}
@@ -150,7 +164,7 @@ export function StatusForm({ opportunity: o, onSaved, onCancel }: { opportunity:
           <Field name="winReasonId" label="Main reason for the win" type="select" required
             options={masterOptions(meta, 'lostReason', o.winReasonId, (r) => reasonFits(r.tag, 'win'))} value={winR} onChange={pickMain(setWinR)} />
           <Field name="durationMonths" label="Duration (months)" type="number" required defaultValue={o.durationMonths} />
-          <Field name="execStart" label="Execution start month" type="month" required defaultValue={o.execStart} />
+          <Field name="execStart" label="Execution start month" type="month" required defaultValue={o.execStart || addMonths(thisMonth(), 1)} />
           <Field name="tripartite" label="Tripartite warranty required?" type="select" required options={YES_NO} value={tripartite}
             onChange={(v) => { setTripartite(v); if (v === 'yes') setTechService('yes') }} />
           <Field name="techService" label="Technical service required?" type="select" required options={YES_NO}
@@ -163,12 +177,21 @@ export function StatusForm({ opportunity: o, onSaved, onCancel }: { opportunity:
             options={masterOptions(meta, 'lostReason', null, (r) => reasonFits(r.tag, stage === 'won' ? 'win' : 'loss') && String(r.id) !== main)} value={r2} onChange={pickR2} />
           <Field name="reason3Id" label={`Third reason for the ${stage === 'won' ? 'win' : 'loss'}`} type="select" placeholder="— none —"
             options={masterOptions(meta, 'lostReason', null, (r) => reasonFits(r.tag, stage === 'won' ? 'win' : 'loss') && String(r.id) !== main && String(r.id) !== r2)} value={r3} onChange={setR3} />
-          <Field name="ourPosition" label="MYK position" type="select" required options={POSITIONS} defaultValue={o.ourPosition || undefined}
+          <Field name="ourPosition" label="MYK position" type="select" required options={POSITIONS} value={ourPos} onChange={pickOurPos}
             hint="Our price rank among bidders (L1 = lowest)" />
-          <Field name="against" label={stage === 'won' ? 'Won against' : 'Lost against'} type="select" required
-            options={[...masterOptions(meta, 'competitor', o.againstCompetitorId), ['unknown', 'Not known'] as [string, string]]}
-            defaultValue={o.againstUnknown ? 'unknown' : o.againstCompetitorId} />
-          <Field name="competitorPosition" label="Competitor position" type="select" required options={POSITIONS} defaultValue={o.competitorPosition || undefined} />
+          {o.noCompetitor ? (
+            <div className="field"><label>{stage === 'won' ? 'Won against' : 'Lost against'}</label><div className="readonly-value">No competitor</div></div>
+          ) : <>
+            <div className="field wide">
+              <label>Competitors on this opportunity</label>
+              <div className="readonly-value">{marked.length ? marked.map((c) => c.name).join(', ') : 'None marked — add them with Edit details'}</div>
+            </div>
+            <Field name="against" label={`Competitor for the position (${stage === 'won' ? 'won' : 'lost'} against)`} type="select" required
+              options={[...marked.map((c) => [String(c.id), c.name] as [string, string]), ['unknown', 'Not known'] as [string, string]]}
+              value={against} onChange={setAgainst} />
+            <Field name="competitorPosition" label="Competitor position" type="select" required options={POSITIONS} value={compPos} onChange={setCompPos}
+              hint="L1 when we are L2 or lower; L2 when we are L1" />
+          </>}
         </> : null}
         {stage !== 'open' ? <Field name="closeRemarks" label={stage === 'dropped' ? 'Why was it dropped?' : 'Remark'} type="textarea" wide required={stage === 'dropped'} defaultValue={o.closeRemarks} /> : null}
         {wasClosed ? <Field name="changeReason" label={`Why are you changing a ${STAGE_LABEL[o.stage].toLowerCase()} opportunity?`} type="textarea" wide required
@@ -179,9 +202,9 @@ export function StatusForm({ opportunity: o, onSaved, onCancel }: { opportunity:
         <fieldset className="areas award-scope">
           <legend>Awarded scope</legend>
           <p className="hint" style={{ marginTop: 0 }}>
-            Change the quantities, consumptions or rates if only part of the opportunity was awarded. To share an area between applicators, click Split on it. Quoted value: <strong>₹{fmtNum(o.valueL)} L</strong>.
+            Change the quantities, consumptions or rates if only part of the opportunity was awarded. If another applicator has part of the work, use Split… on the opportunity page (before or after winning). Quoted value: <strong>₹{fmtNum(o.valueL)} L</strong>.
           </p>
-          <AreasGrid areas={awarded} onChange={setAwarded} totalLabel="Awarded value" defaultApplicator={o.applicatorName || undefined} />
+          <AreasGrid areas={awarded} onChange={setAwarded} totalLabel="Awarded value" />
           {balance.length ? (
             <div className="warn-box rest-box" role="group" aria-label="The rest of the opportunity">
               <strong>Less was awarded than quoted.</strong> The rest is worth <strong>₹{fmtNum(balanceValue)} L</strong>
@@ -191,7 +214,7 @@ export function StatusForm({ opportunity: o, onSaved, onCancel }: { opportunity:
               {rest === 'open' ? (
                 <div className="field rest-month">
                   <label htmlFor="rest-conv">Expected conversion month for the balance *</label>
-                  <input id="rest-conv" type="month" required value={restConv} onChange={(e) => setRestConv(e.target.value)} />
+                  <MonthPicker id="rest-conv" required value={restConv} onChange={setRestConv} />
                 </div>
               ) : null}
               <label className="radio"><input type="radio" checked={rest === 'lost'} onChange={() => setRest('lost')} />

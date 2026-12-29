@@ -120,6 +120,34 @@
       "when": 1797788231577,
       "tag": "0016_user_location",
       "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "7",
+      "when": 1798546231374,
+      "tag": "0017_company_terms_no_competitor",
+      "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "7",
+      "when": 1798546231904,
+      "tag": "0018_drop_account_extras",
+      "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 1798553898573,
+      "tag": "0019_split_from",
+      "breakpoints": true
+    },
+    {
+      "idx": 20,
+      "version": "7",
+      "when": 1798557608471,
+      "tag": "0020_delete_rules_drop",
+      "breakpoints": true
     }
   ]
 }

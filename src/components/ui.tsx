@@ -55,6 +55,8 @@ export interface FieldProps {
   value?: string | number
   onChange?: (value: string) => void
   disabled?: boolean
+  /** month / date fields: the latest value allowed (YYYY-MM or YYYY-MM-DD) */
+  max?: string
 }
 
 export function Field(p: FieldProps) {
@@ -82,9 +84,10 @@ export function Field(p: FieldProps) {
         {...(controlled ? { value: p.value == null ? '' : String(p.value) } : { defaultValue: p.defaultValue == null ? '' : String(p.defaultValue) })}
         onChange={p.onChange} />
     )
-  } else if (p.type === 'month') {
+  } else if (p.type === 'month' || p.type === 'date') {
+    const Picker = p.type === 'month' ? MonthPicker : DatePicker
     input = (
-      <MonthPicker key={p.name} id={id} name={p.name} required={p.required} disabled={p.disabled} placeholder={p.placeholder}
+      <Picker key={p.name} id={id} name={p.name} required={p.required} disabled={p.disabled} placeholder={p.placeholder} max={p.max}
         {...(controlled ? { value: p.value == null ? '' : String(p.value) } : { defaultValue: p.defaultValue == null ? '' : String(p.defaultValue) })}
         onChange={p.onChange} />
     )
@@ -228,46 +231,26 @@ export function SearchSelect({ id, name, options, value, defaultValue, onChange,
   )
 }
 
-// ---------- month picker ----------
+// ---------- month and date pickers ----------
 const MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
+const pad2 = (n: number) => String(n).padStart(2, '0')
+const todayKey = () => { const d = new Date(); return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}` }
 
-/**
- * Pick a month in two clicks: the box shows a year with ‹ › arrows and the twelve months as buttons.
- * Works like an <input> inside forms: the value (YYYY-MM) is posted from a hidden input called `name`.
- */
-export function MonthPicker({ id, name, value, defaultValue, onChange, required, disabled, placeholder = '— month —', ariaLabel }: {
-  id?: string; name?: string; value?: string; defaultValue?: string; onChange?: (value: string) => void
-  required?: boolean; disabled?: boolean; placeholder?: string; ariaLabel?: string
-}) {
-  const controlled = value !== undefined
-  const [inner, setInner] = useState(defaultValue ?? '')
-  const current = controlled ? value : inner
+/** The pop-up behind the month and date pickers: placed under (or above) the button, closed by Escape or a click outside. */
+function usePickerPopup(disabled?: boolean, width = 268, height = 250) {
   const [open, setOpen] = useState(false)
-  const [year, setYear] = useState(new Date().getFullYear())
   const [pos, setPos] = useState<{ left: number; top?: number; bottom?: number } | null>(null)
   const btn = useRef<HTMLButtonElement>(null)
   const pop = useRef<HTMLDivElement>(null)
-  const valid = /^\d{4}-\d{2}$/.test(current)
-
   const place = useCallback(() => {
     const r = btn.current?.getBoundingClientRect()
     if (!r) return
     const below = window.innerHeight - r.bottom
-    const left = Math.max(8, Math.min(r.left, window.innerWidth - 268))
-    setPos(below < 250 && r.top > below ? { left, bottom: window.innerHeight - r.top + 4 } : { left, top: r.bottom + 4 })
-  }, [])
-  const show = () => {
-    if (disabled) return
-    setYear(valid ? Number(current.slice(0, 4)) : new Date().getFullYear())
-    place()
-    setOpen(true)
-  }
+    const left = Math.max(8, Math.min(r.left, window.innerWidth - width))
+    setPos(below < height && r.top > below ? { left, bottom: window.innerHeight - r.top + 4 } : { left, top: r.bottom + 4 })
+  }, [width, height])
   const close = (refocus = true) => { setOpen(false); if (refocus) btn.current?.focus() }
-  const choose = (v: string) => {
-    if (!controlled) setInner(v)
-    if (v !== current) onChange?.(v)
-    close()
-  }
+  const show = () => { if (disabled) return; place(); setOpen(true) }
   useLayoutEffect(() => {
     if (!open) return
     const onDown = (e: MouseEvent) => {
@@ -286,39 +269,124 @@ export function MonthPicker({ id, name, value, defaultValue, onChange, required,
       window.removeEventListener('resize', place)
     }
   }, [open, place])
+  return { open, pos, btn, pop, show, close }
+}
 
-  const now = new Date()
-  const thisKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`
+type PickerProps = {
+  id?: string; name?: string; value?: string; defaultValue?: string; onChange?: (value: string) => void
+  required?: boolean; disabled?: boolean; placeholder?: string; ariaLabel?: string; max?: string
+}
+
+/** The picker's button and the hidden input that posts the value (`name`) inside forms. */
+function PickerButton({ p, popup, shown, current, valid }: {
+  p: PickerProps; popup: ReturnType<typeof usePickerPopup>; shown: string; current: string; valid: boolean
+}) {
+  return <>
+    <button type="button" id={p.id} ref={popup.btn} className="select-btn" disabled={p.disabled} aria-haspopup="dialog" aria-expanded={popup.open} aria-label={p.ariaLabel}
+      onClick={() => (popup.open ? popup.close() : popup.show())}
+      onKeyDown={(e) => { if (['ArrowDown', 'Enter', ' '].includes(e.key)) { e.preventDefault(); popup.show() } }}>
+      <span className={valid ? 'select-value' : 'select-value placeholder'}>{shown}</span>
+      <span className="caret" aria-hidden>▾</span>
+    </button>
+    {p.name !== undefined ? (
+      <input className="select-proxy" tabIndex={-1} aria-hidden="true" name={p.name} value={current} required={p.required} disabled={p.disabled}
+        onChange={() => {}} onFocus={() => popup.btn.current?.focus()} />
+    ) : null}
+  </>
+}
+
+/**
+ * Pick a month in two clicks: the box shows a year with ‹ › arrows and the twelve months as buttons.
+ * Works like an <input> inside forms: the value (YYYY-MM) is posted from a hidden input called `name`.
+ */
+export function MonthPicker(p: PickerProps) {
+  const { value, defaultValue, onChange, required, placeholder = '— month —', max } = p
+  const controlled = value !== undefined
+  const [inner, setInner] = useState(defaultValue ?? '')
+  const current = controlled ? value : inner
+  const [year, setYear] = useState(new Date().getFullYear())
+  const valid = /^\d{4}-\d{2}$/.test(current)
+  const popup = usePickerPopup(p.disabled)
+  const choose = (v: string) => {
+    if (!controlled) setInner(v)
+    if (v !== current) onChange?.(v)
+    popup.close()
+  }
+  const thisKey = todayKey().slice(0, 7)
+  const tooLate = (k: string) => !!max && k > max
   return (
     <span className="select-wrap">
-      <button type="button" id={id} ref={btn} className="select-btn" disabled={disabled} aria-haspopup="dialog" aria-expanded={open} aria-label={ariaLabel}
-        onClick={() => (open ? close() : show())}
-        onKeyDown={(e) => { if (['ArrowDown', 'Enter', ' '].includes(e.key)) { e.preventDefault(); show() } }}>
-        <span className={valid ? 'select-value' : 'select-value placeholder'}>{valid ? fmtMonth(current) : placeholder}</span>
-        <span className="caret" aria-hidden>▾</span>
-      </button>
-      {name !== undefined ? (
-        <input className="select-proxy" tabIndex={-1} aria-hidden="true" name={name} value={current} required={required} disabled={disabled}
-          onChange={() => {}} onFocus={() => btn.current?.focus()} />
-      ) : null}
-      {open && pos && typeof document !== 'undefined' ? createPortal(
-        <div ref={pop} className="select-pop month-pop" role="dialog" aria-label="Choose a month" style={{ left: pos.left, top: pos.top, bottom: pos.bottom }}>
+      <PickerButton p={p} popup={{ ...popup, show: () => { setYear(valid ? Number(current.slice(0, 4)) : new Date().getFullYear()); popup.show() } }}
+        shown={valid ? fmtMonth(current) : placeholder} current={current} valid={valid} />
+      {popup.open && popup.pos && typeof document !== 'undefined' ? createPortal(
+        <div ref={popup.pop} className="select-pop month-pop" role="dialog" aria-label="Choose a month" style={popup.pos}>
           <div className="month-year">
             <button type="button" className="link" onClick={() => setYear((y) => y - 1)} aria-label="Previous year">‹</button>
             <strong>{year}</strong>
-            <button type="button" className="link" onClick={() => setYear((y) => y + 1)} aria-label="Next year">›</button>
+            <button type="button" className="link" onClick={() => setYear((y) => y + 1)} aria-label="Next year" disabled={!!max && year >= Number(max.slice(0, 4))}>›</button>
           </div>
           <div className="month-grid">
             {MONTH_NAMES.map((mn, i) => {
-              const key = `${year}-${String(i + 1).padStart(2, '0')}`
+              const key = `${year}-${pad2(i + 1)}`
               return (
-                <button key={key} type="button" className={`${key === current ? 'chosen' : ''} ${key === thisKey ? 'today' : ''}`}
+                <button key={key} type="button" className={`${key === current ? 'chosen' : ''} ${key === thisKey ? 'today' : ''}`} disabled={tooLate(key)}
                   onClick={() => choose(key)} autoFocus={key === current || (!valid && key === thisKey)}>{mn}</button>
               )
             })}
           </div>
           <div className="month-foot">
-            <button type="button" className="link" onClick={() => choose(thisKey)}>This month</button>
+            <button type="button" className="link" onClick={() => choose(thisKey)} disabled={tooLate(thisKey)}>This month</button>
+            {!required && current ? <button type="button" className="link" onClick={() => choose('')}>Clear</button> : null}
+          </div>
+        </div>, document.body) : null}
+    </span>
+  )
+}
+
+/** Pick a day: a month at a time (‹ › arrows), Monday first, with "Today". Value YYYY-MM-DD, like <input type="date">. */
+export function DatePicker(p: PickerProps) {
+  const { value, defaultValue, onChange, required, placeholder = '— date —', max } = p
+  const controlled = value !== undefined
+  const [inner, setInner] = useState(defaultValue ?? '')
+  const current = controlled ? value : inner
+  const valid = /^\d{4}-\d{2}-\d{2}$/.test(current)
+  const [view, setView] = useState(() => (valid ? current : todayKey()).slice(0, 7))
+  const popup = usePickerPopup(p.disabled, 290, 320)
+  const choose = (v: string) => {
+    if (!controlled) setInner(v)
+    if (v !== current) onChange?.(v)
+    popup.close()
+  }
+  const today = todayKey()
+  const [vy, vm] = view.split('-').map(Number)
+  const first = (new Date(vy, vm - 1, 1).getDay() + 6) % 7 // Monday = 0
+  const days = new Date(vy, vm, 0).getDate()
+  const move = (n: number) => { const d = new Date(vy, vm - 1 + n, 1); setView(`${d.getFullYear()}-${pad2(d.getMonth() + 1)}`) }
+  const tooLate = (k: string) => !!max && k > max
+  return (
+    <span className="select-wrap">
+      <PickerButton p={p} popup={{ ...popup, show: () => { setView((valid ? current : today).slice(0, 7)); popup.show() } }}
+        shown={valid ? new Date(`${current}T00:00:00`).toLocaleDateString('en-IN', { dateStyle: 'medium' }) : placeholder} current={current} valid={valid} />
+      {popup.open && popup.pos && typeof document !== 'undefined' ? createPortal(
+        <div ref={popup.pop} className="select-pop month-pop date-pop" role="dialog" aria-label="Choose a date" style={popup.pos}>
+          <div className="month-year">
+            <button type="button" className="link" onClick={() => move(-1)} aria-label="Previous month">‹</button>
+            <strong>{MONTH_NAMES[vm - 1]} {vy}</strong>
+            <button type="button" className="link" onClick={() => move(1)} aria-label="Next month" disabled={!!max && view >= max.slice(0, 7)}>›</button>
+          </div>
+          <div className="date-grid">
+            {['Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa', 'Su'].map((d) => <span key={d} className="date-dow">{d}</span>)}
+            {Array.from({ length: first }, (_, i) => <span key={`b${i}`} />)}
+            {Array.from({ length: days }, (_, i) => {
+              const key = `${view}-${pad2(i + 1)}`
+              return (
+                <button key={key} type="button" className={`${key === current ? 'chosen' : ''} ${key === today ? 'today' : ''}`} disabled={tooLate(key)}
+                  onClick={() => choose(key)} autoFocus={key === current || (!valid && key === today)}>{i + 1}</button>
+              )
+            })}
+          </div>
+          <div className="month-foot">
+            <button type="button" className="link" onClick={() => choose(today)} disabled={tooLate(today)}>Today</button>
             {!required && current ? <button type="button" className="link" onClick={() => choose('')}>Clear</button> : null}
           </div>
         </div>, document.body) : null}
@@ -384,14 +452,73 @@ export function useSubmit(action: (data: Record<string, unknown>, form: HTMLForm
 }
 
 // ---------- table ----------
+/** Every word of the search must appear somewhere in the row (any column's value, or `searchText`). */
+export const matchesSearch = (haystack: string, q: string | undefined) => {
+  const words = (q ?? '').toLowerCase().split(/\s+/).filter(Boolean)
+  if (!words.length) return true
+  const h = haystack.toLowerCase()
+  return words.every((w) => h.includes(w))
+}
+/** The search box above a list (typing filters as you go; the text is kept with the table's state). */
+/** A search box that filters as you type (debounced). */
+export function SearchBox({ value, onChange, placeholder, id }: { value: string; onChange: (q: string) => void; placeholder: string; id?: string }) {
+  const [q, setQ] = useState(value)
+  useLayoutEffect(() => { setQ(value) }, [value])
+  useLayoutEffect(() => {
+    if (q === value) return
+    const t = setTimeout(() => onChange(q), 250)
+    return () => clearTimeout(t)
+  }, [q]) // eslint-disable-line react-hooks/exhaustive-deps
+  return (
+    <div className="field search">
+      <input id={id} type="search" aria-label="Search" value={q} onChange={(e) => setQ(e.target.value)} placeholder={placeholder} />
+    </div>
+  )
+}
+
+/** The one-row toolbar above every list: search · Filters · other actions · summary (right). */
+export function ListToolbar({ search, children, summary }: {
+  search?: { value: string; onChange: (q: string) => void; placeholder: string; id?: string }; children?: ReactNode; summary?: ReactNode
+}) {
+  return (
+    <div className="toolbar list-toolbar">
+      {search ? <SearchBox {...search} /> : null}
+      {children}
+      {summary ? <span className="toolbar-summary muted">{summary}</span> : null}
+    </div>
+  )
+}
+
+/** The "Filters" button that opens a list's filter panel. */
+export function FiltersButton({ open, onToggle, count }: { open: boolean; onToggle: () => void; count: number }) {
+  return (
+    <button type="button" onClick={onToggle} aria-expanded={open}>
+      Filters{count ? <span className="count">{count}</span> : null} {open ? '▴' : '▾'}
+    </button>
+  )
+}
+
+
 export interface Column<T> { label: string; render: (row: T) => ReactNode; num?: boolean; footer?: ReactNode }
 
-export function Table<T extends { id?: number | string }>({ columns, rows, onRow, empty = 'Nothing here yet.', footer = false }: {
+export function Table<T extends { id?: number | string }>({ columns, rows: all, onRow, empty = 'Nothing here yet.', footer = false, search, toolbar, panel, summary }: {
   columns: (Column<T> | null | false)[]; rows: T[]; onRow?: (row: T) => void; empty?: ReactNode; footer?: boolean
+  /** a search box: its placeholder and the text of a row it looks at */
+  search?: { placeholder: string; text: (row: T) => string }
+  /** more buttons on the toolbar row (Filters, actions), the filter panel under it, and a summary at the right */
+  toolbar?: ReactNode; panel?: ReactNode; summary?: ReactNode
 }) {
   const cols = columns.filter(Boolean) as Column<T>[]
-  if (!rows.length) return <div className="table-wrap"><div className="empty">{empty}</div></div>
+  const [q, setQ] = useState('')
+  const rows = search && q ? all.filter((r) => matchesSearch(search.text(r), q)) : all
+  const box = search || toolbar || summary ? <>
+    <ListToolbar search={search ? { value: q, onChange: setQ, placeholder: search.placeholder } : undefined}
+      summary={q ? `${rows.length} of ${all.length}` : summary}>{toolbar}</ListToolbar>
+    {panel}
+  </> : null
+  if (!rows.length) return <>{box}<div className="table-wrap"><div className="empty">{all.length ? 'Nothing matches the search.' : empty}</div></div></>
   return (
+    <>{box}
     <div className="table-wrap">
       <table>
         <thead><tr>{cols.map((c, i) => <th key={i} className={c.num ? 'num' : ''}>{c.label}</th>)}</tr></thead>
@@ -407,6 +534,7 @@ export function Table<T extends { id?: number | string }>({ columns, rows, onRow
         {footer ? <tfoot><tr>{cols.map((c, i) => <td key={i} className={c.num ? 'num' : ''}>{c.footer ?? ''}</td>)}</tr></tfoot> : null}
       </table>
     </div>
+    </>
   )
 }
 

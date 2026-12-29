@@ -79,6 +79,10 @@ export async function saveMasterItem(db: DB, user: PublicUser, kind: string, id:
   // Only the attributes this kind uses are kept.
   const parent = parentKind(def)
   if (parent) {
+    if (!next.parentId && k === 'lostReason') { // a reason without a loss-analysis group counts under Others
+      const [others] = await db.select({ id: masterItems.id }).from(masterItems).where(and(eq(masterItems.kind, 'lossGroup'), eq(masterItems.name, 'Others')))
+      next.parentId = others?.id ?? null
+    }
     if (!next.parentId) throw new ValidationError(`Choose the ${MASTER_KINDS[parent].one}`)
     await requireMaster(db, parent, next.parentId, MASTER_KINDS[parent].one)
   } else next.parentId = null
@@ -108,6 +112,12 @@ export async function saveMasterItem(db: DB, user: PublicUser, kind: string, id:
     if (!Object.keys(changes).length) return prev
     const [row] = await db.update(masterItems).set({ ...values, updatedAt: new Date() }).where(eq(masterItems.id, prev.id)).returning()
     await audit(db, user, 'master', row.id, `${def.one}: ${row.name}`, 'updated', changes)
+    // Users carry their cluster and territory by name: keep them in step with the master
+    if (k === 'cluster' && row.name !== prev.name) await db.update(users).set({ cluster: row.name }).where(eq(users.cluster, prev.name))
+    if (k === 'territory') {
+      const [c] = await db.select({ name: masterItems.name }).from(masterItems).where(eq(masterItems.id, row.parentId!))
+      await db.update(users).set({ territory: row.name, ...(c ? { cluster: c.name } : {}) }).where(eq(users.territory, prev.name))
+    }
     return row
   } catch (err) {
     if (isUnique(err)) throw new ValidationError(`“${values.name}” already exists`)
@@ -129,7 +139,7 @@ export async function setMasterActive(db: DB, user: PublicUser, id: number, acti
 const companyCols = {
   id: companies.id, kind: companies.kind, name: companies.name, city: companies.city, state: companies.state,
   remarks: companies.remarks, accountType: companies.accountType, coverage: companies.coverage, focusedSector: companies.focusedSector,
-  hoLocation: companies.hoLocation, roLocation: companies.roLocation, annualTurnoverCr: companies.annualTurnoverCr,
+  paymentTermId: companies.paymentTermId,
   isApplicator: companies.isApplicator, isDistributor: companies.isDistributor, roleIds: companies.roleIds, sapCustomerCode: companies.sapCustomerCode,
   active: companies.active, createdBy: companies.createdBy, createdAt: companies.createdAt, updatedAt: companies.updatedAt,
 }
@@ -154,6 +164,7 @@ export async function listCompanyOptions(db: DB) {
   return db.select({
     id: companies.id, kind: companies.kind, name: companies.name, active: companies.active, accountType: companies.accountType,
     isApplicator: companies.isApplicator, isDistributor: companies.isDistributor, roleIds: companies.roleIds, sapCustomerCode: companies.sapCustomerCode,
+    paymentTermId: companies.paymentTermId,
   }).from(companies).orderBy(sql`lower(${companies.name})`)
 }
 
@@ -181,7 +192,14 @@ const yes = (v: unknown) => v === true || v === 'true' || v === 'on' || v === '1
  */
 async function companyData(db: DB, kind: CompanyKind, input: Record<string, unknown>, partial: boolean) {
   const data = clean('company', input, { partial })
-  if (kind !== 'account') for (const f of ['accountType', 'coverage', 'focusedSector', 'hoLocation', 'roLocation', 'annualTurnoverCr']) delete data[f]
+  // Accounts: name, type, coverage, sector, SAP code, payment terms. Channel partners: name, SAP code, PA / PBA, payment terms.
+  // Consultants: name, roles, state / city, remarks.
+  if (kind !== 'account') for (const f of ['accountType', 'coverage', 'focusedSector']) delete data[f]
+  if (kind === 'consultant') { delete data.sapCustomerCode; delete data.paymentTermId }
+  else {
+    for (const f of ['city', 'state', 'remarks']) delete data[f]
+    if (data.paymentTermId) await requireMaster(db, 'paymentTerm', data.paymentTermId, 'Payment terms')
+  }
   if (typeof data.name === 'string') data.name = tidyName(data.name, 'title')
   for (const f of ['accountType', 'coverage', 'focusedSector']) if (typeof data[f] === 'string') data[f] = tidyName(data[f], 'sentence')
   if (kind === 'partner') {
@@ -210,9 +228,23 @@ export async function createCompany(db: DB, user: PublicUser, kind: string, inpu
     const similar = await similarCompanies(db, k, data.name)
     if (similar.length) throw new ValidationError(`Similar ${COMPANY_KINDS[k].label.toLowerCase()} already exist: ${similar.map((s) => s.name).join(', ')}. Check them before creating a new one.`)
   }
-  const [row] = await db.insert(companies).values({ ...data, kind: k, createdBy: user.id } as typeof companies.$inferInsert).returning({ id: companies.id })
-  await audit(db, user, 'company', row.id, `${COMPANY_KINDS[k].one}: ${data.name}`, 'created', data)
-  return getCompany(db, row.id)
+  // Optional key contacts given with the new company (blank rows are skipped)
+  const rows = (Array.isArray(input.contacts) ? input.contacts : []).slice(0, 20)
+    .map((c) => (c && typeof c === 'object' ? c as Record<string, unknown> : {}))
+    .filter((c) => ['name', 'phone', 'email'].some((k) => String(c[k] ?? '').trim()))
+  if (rows.some((c) => !String(c.name ?? '').trim())) throw new ValidationError('Give the name of each key contact (or remove the row)')
+  const people = rows.map((c) => clean('contact', { name: c.name, phone: c.phone ?? '', email: c.email ?? '' }))
+  const id = await db.transaction(async (tx) => {
+    const t = tx as unknown as DB
+    const [row] = await t.insert(companies).values({ ...data, kind: k, createdBy: user.id } as typeof companies.$inferInsert).returning({ id: companies.id })
+    await audit(t, user, 'company', row.id, `${COMPANY_KINDS[k].one}: ${data.name}`, 'created', data)
+    for (const c of people) {
+      const [p] = await t.insert(contacts).values({ ...c, companyId: row.id } as typeof contacts.$inferInsert).returning()
+      await audit(t, user, 'contact', p.id, `${data.name}: ${p.name}`, 'created', c)
+    }
+    return row.id
+  })
+  return getCompany(db, id)
 }
 
 export async function updateCompany(db: DB, user: PublicUser, id: number, input: Record<string, unknown>) {

@@ -1,0 +1,1 @@
+ALTER TABLE "opportunities" ADD COLUMN "split_from_id" integer;

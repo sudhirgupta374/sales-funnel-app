@@ -5,11 +5,12 @@ import type { CompanyOption } from '../../../../components/Companies.tsx'
 import { OpportunityForm } from '../../../../components/OpportunityForm.tsx'
 import { PageHead } from '../../../../components/PageHead.tsx'
 import { ProjectForm } from '../../../../components/ProjectForm.tsx'
-import { Badge, Drawer, Loading, Modal, ProbBadge, Table, fmtDate, fmtL, fmtMonth, fmtNum, thisMonth, useFeedback } from '../../../../components/ui.tsx'
-import { deleteProjectFn, getProjectFn, listCompanyOptionsFn } from '../../../../lib/api.ts'
+import { Badge, Drawer, ErrorBox, Field, Loading, Modal, ProbBadge, Table, fmtDate, fmtL, fmtMonth, fmtNum, thisMonth, useFeedback, useSubmit } from '../../../../components/ui.tsx'
+import { DeleteDialog } from '../../../../components/DeleteDialog.tsx'
+import { deleteProjectFn, dropProjectFn, getProjectFn, listCompanyOptionsFn, restoreProjectFn } from '../../../../lib/api.ts'
 import { STAGE_LABEL } from '../../../../lib/masters.ts'
 import { parseIdParam, stringifyIdParam } from '../../../../lib/schemas.ts'
-import { masterName, useIsManager, useMeta } from '../../../../lib/session.ts'
+import { masterName, useIsAdmin, useIsManager, useMeta } from '../../../../lib/session.ts'
 import type { ProjectDetail } from '../../../../server/services.ts'
 
 export const Route = createFileRoute('/_app/projects/$id/')({
@@ -34,19 +35,22 @@ function ProjectPage() {
   const router = useRouter()
   const navigate = useNavigate()
   const { toast, confirm } = useFeedback()
-  const [dialog, setDialog] = useState<'edit' | 'opportunity' | null>(null)
+  const [dialog, setDialog] = useState<'edit' | 'opportunity' | 'delete' | 'drop' | null>(null)
+  const admin = useIsAdmin()
   const [details, setDetails] = useState(false)
   const [activity, setActivity] = useState(false)
   const refresh = () => router.invalidate()
 
-  const remove = async () => {
-    if (!(await confirm(`Delete “${p.name}” with all its opportunities, areas and activity? This can’t be undone.`))) return
-    try {
-      await deleteProjectFn({ data: { id: p.id } })
-      toast('Project deleted')
-      navigate({ to: '/projects' })
-    } catch (e) { toast((e as Error).message, 'error') }
+  const remove = async (confirmName?: string) => {
+    await deleteProjectFn({ data: { id: p.id, confirmName } })
+    toast('Project deleted')
+    navigate({ to: '/projects' })
   }
+  const restore = async () => {
+    if (!(await confirm(`Restore “${p.name}” to the Projects list?`, 'Restore'))) return
+    try { await restoreProjectFn({ data: { id: p.id } }); toast('Project restored'); refresh() } catch (e) { toast((e as Error).message, 'error') }
+  }
+  const n = p.opportunities.length
 
   const facts: [string, React.ReactNode][] = [
     ['Project type', masterName(meta, p.projectTypeId)], ['Project status', masterName(meta, p.projectStatusId)],
@@ -60,9 +64,13 @@ function ProjectPage() {
   return (
     <div>
       <PageHead title={p.name} crumbs={[{ label: 'Projects', to: '/projects' }, { label: p.name }]}>
-        {manager ? <button type="button" className="danger" onClick={remove}>Delete</button> : null}
+        {p.dropped ? <button type="button" onClick={restore}>Restore project</button> : null}
+        {p.canDrop ? <button type="button" onClick={() => setDialog('drop')} title="Every opportunity is lost or dropped: take the project off the list (it stays under Dropped)">Drop project</button> : null}
+        {p.canDelete || admin ? <button type="button" className="danger" onClick={() => setDialog('delete')}>Delete</button> : null}
       </PageHead>
 
+      {p.dropped ? <div className="warn-box"><strong>Dropped</strong> {p.droppedAt ? `on ${fmtDate(p.droppedAt)}` : ''}{p.dropReason ? ` · ${p.dropReason}` : ''}.
+        It isn’t on the Projects list. Restore it to add or reopen opportunities.</div> : null}
       <div className="card summary">
         <div className="line">
           {p.mustWin ? <Badge text="★ Must win" kind="warn" /> : null}
@@ -91,7 +99,7 @@ function ProjectPage() {
       <div className="section">
         <div className="section-head">
           <h2>Opportunities</h2>
-          <button type="button" className="primary" onClick={() => setDialog('opportunity')}>+ Add opportunity</button>
+          {p.dropped ? null : <button type="button" className="primary" onClick={() => setDialog('opportunity')}>+ Add opportunity</button>}
         </div>
         <Opportunities project={p} onRow={(id) => navigate({ to: '/opportunities/$id', params: { id } })} />
       </div>
@@ -105,7 +113,11 @@ function ProjectPage() {
 
       <NoteButton projectId={p.id} about={`the project “${p.name}”`} onAdded={refresh} />
 
-      {dialog ? (
+      {dialog === 'delete' ? <DeleteDialog what="project" name={p.name} locked={!p.canDelete} onDelete={remove} onClose={() => setDialog(null)}
+        gone={[n ? `${n} ${n === 1 ? 'opportunity' : 'opportunities'} with their application areas and products` : 'the project (it has no opportunities)',
+          ...(n ? ['their SPAs, and any Order in hand billing and projections'] : []), 'its notes and activity']} /> : null}
+      {dialog === 'drop' ? <DropProjectDialog project={p} onClose={() => setDialog(null)} onDone={() => { setDialog(null); refresh() }} /> : null}
+      {dialog === 'edit' || dialog === 'opportunity' ? (
         <Suspense fallback={<Modal title="Loading…" onClose={() => setDialog(null)}><Loading /></Modal>}>
           <Await promise={companies}>
             {(list: CompanyOption[]) => dialog === 'edit' ? (
@@ -130,9 +142,12 @@ function Opportunities({ project: p, onRow }: { project: ProjectDetail; onRow: (
   const now = thisMonth()
   return (
     <Table rows={p.opportunities} onRow={(o) => onRow(o.id)} footer
+      search={{ placeholder: 'Search opportunity, PA / PBA…', text: (o) => [o.name, o.applicatorName, o.distributorName, masterName(meta, o.salesStatusId)].join(' ') }}
       empty="No opportunities yet. Click “+ Add opportunity” to add one for each package or tender on this project."
       columns={[
         { label: 'Opportunity', render: (o) => <strong>{o.name}</strong>, footer: 'Total' },
+        { label: 'PA / PBA', render: (o) => <>{o.applicatorName ? <div><span className="muted">PA </span>{o.applicatorName}</div> : null}
+          {o.distributorName ? <div><span className="muted">PBA </span>{o.distributorName}</div> : null}</> },
         { label: 'Status', render: (o) => <Badge text={masterName(meta, o.salesStatusId)} kind={o.stage === 'won' ? 'good' : o.stage === 'lost' ? 'bad' : o.stage === 'dropped' ? 'muted' : 'open'} /> },
         { label: 'Expected / closed', render: (o) => o.stage === 'open'
           ? <span className={o.expectedConv && o.expectedConv < now ? 'bad-text' : ''}>{fmtMonth(o.expectedConv)}</span>
@@ -141,5 +156,28 @@ function Opportunities({ project: p, onRow }: { project: ProjectDetail; onRow: (
         { label: 'Value (₹ L)', num: true, render: (o) => fmtNum(o.valueL), footer: fmtNum(p.totalValueL) },
         { label: '', render: () => <span className="muted" aria-hidden>›</span> },
       ]} />
+  )
+}
+
+function DropProjectDialog({ project: p, onClose, onDone }: { project: ProjectDetail; onClose: () => void; onDone: () => void }) {
+  const { toast } = useFeedback()
+  const { busy, error, onSubmit } = useSubmit(async (data) => {
+    await dropProjectFn({ data: { id: p.id, reason: String(data.reason ?? '') } })
+    toast('Project dropped')
+    onDone()
+  })
+  return (
+    <Modal title={`Drop project · ${p.name}`} onClose={onClose} small>
+      <form onSubmit={onSubmit}>
+        <p className="hint" style={{ marginTop: 0 }}>All its opportunities are lost or dropped. The project leaves the Projects list and stays under
+          Dropped → Dropped projects, where it can be restored. Nothing is deleted.</p>
+        <Field name="reason" label="Why is it dropped?" type="textarea" required wide placeholder="e.g. Project shelved by the client" />
+        <ErrorBox error={error} />
+        <div className="form-actions">
+          <button type="button" onClick={onClose} disabled={busy}>Cancel</button>
+          <button type="submit" className="primary" disabled={busy}>Drop project</button>
+        </div>
+      </form>
+    </Modal>
   )
 }

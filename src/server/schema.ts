@@ -77,10 +77,9 @@ export const companies = pgTable('companies', {
   accountType: str('account_type'),
   coverage: str('coverage'),
   focusedSector: str('focused_sector'),
-  hoLocation: str('ho_location'),
-  roLocation: str('ro_location'),
-  annualTurnoverCr: doublePrecision('annual_turnover_cr'),
   sapCustomerCode: str('sap_customer_code'), // SAP customer code (billing); parent / child codes to follow
+  // Accounts and channel partners: default payment terms (filled into an SPA billed to them)
+  paymentTermId: integer('payment_term_id').references(() => masterItems.id),
   // Channel partners only: what the firm does (one or both)
   isApplicator: boolean('is_applicator').notNull().default(false),
   isDistributor: boolean('is_distributor').notNull().default(false),
@@ -166,6 +165,10 @@ export const projects = pgTable('projects', {
   contactPhone: str('contact_phone'),
   mustWin: boolean('must_win').notNull().default(false),
   remarks: str('remarks'),
+  // Dropped: every opportunity is lost or dropped; it leaves the Projects list (still under Dropped) and can be restored
+  dropped: boolean('dropped').notNull().default(false),
+  droppedAt: timestamp('dropped_at', { withTimezone: true }),
+  dropReason: str('drop_reason'),
   createdAt: created(),
   updatedAt: updated(),
 }, (t) => [index('projects_owner').on(t.ownerId), index('projects_account').on(t.accountId)])
@@ -187,6 +190,7 @@ export const opportunities = pgTable('opportunities', {
   applicatorId: companyRef('applicator_id'),
   distributorId: companyRef('distributor_id'),
   specHandled: boolean('spec_handled').notNull().default(false), // handled by specifications (Yes / No)
+  noCompetitor: boolean('no_competitor').notNull().default(false), // "No competitor" ticked instead of naming competitors
   remarks: str('remarks'),
   // Set when the opportunity closes
   outcomeMonth: str('outcome_month'), // YYYY-MM
@@ -207,6 +211,8 @@ export const opportunities = pgTable('opportunities', {
   techService: boolean('tech_service'), // technical service required (always yes with a tripartite warranty)
   wonValueL: doublePrecision('won_value_l'), // value (₹ L) fixed at the moment it was won
   balanceOfId: integer('balance_of_id'),
+  statusChanged: boolean('status_changed').notNull().default(false), // its sales status has ever changed: it can no longer be deleted (admins excepted)
+  splitFromId: integer('split_from_id'), // made with Split: the opportunity it was split from (another applicator's part)
   // Order in hand (won opportunities): active | on_hold | short_closed | completed
   oihStatus: text('oih_status').notNull().default('active'),
   oihReason: str('oih_reason'), // a partial award's balance: the opportunity it was split from

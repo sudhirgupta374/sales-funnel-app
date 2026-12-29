@@ -1,7 +1,7 @@
 import { createFileRoute, useNavigate, useRouter } from '@tanstack/react-router'
 import { useEffect, useState } from 'react'
 import { PageHead } from '../../components/PageHead.tsx'
-import { Badge, ErrorBox, Field, Loading, Modal, Table, fmtDate, fmtNum, useFeedback, useSubmit } from '../../components/ui.tsx'
+import { Badge, ErrorBox, Field, ListToolbar, Loading, Modal, Table, fmtDate, fmtNum, useFeedback, useSubmit } from '../../components/ui.tsx'
 import { addProductFn, listAuditFn, saveWeightsFn, reviewProductFn, saveMasterFn, saveProductFn, setMasterActiveFn, similarProductsFn } from '../../lib/api.ts'
 import { SimilarWarning, useSimilar } from '../../components/Companies.tsx'
 import { CompetitorDialog } from '../../components/OpportunityForm.tsx'
@@ -80,7 +80,7 @@ function MasterList({ kind }: { kind: MasterKind }) {
       {!admin && kind === 'competitor' ? <p className="muted">Anyone can add a competitor (similar names are flagged first). Only admins can rename or deactivate them.</p> : null}
       {addingComp ? <CompetitorDialog onClose={() => setAddingComp(false)} onCreated={() => router.invalidate()} /> : null}
       {def.hint ? <p className="muted">{def.hint}</p> : null}
-      <Table rows={shownRows} empty="Nothing here yet." columns={[
+      <Table rows={shownRows} empty="Nothing here yet." search={{ placeholder: `Search ${def.label.toLowerCase()}…`, text: (r) => [r.name, tagLabel(r.tag ?? '')].join(' ') }} columns={[
         { label: 'Name', render: (r) => <div><strong>{r.name}</strong>{r.locked ? <> <Badge text="Fixed" kind="muted" /></> : null}</div> },
         parent ? { label: cap(MASTER_KINDS[parent].one), render: (r) => masterName(meta, r.parentId) } : null,
         def.tag ? { label: def.tag.label, render: (r) => tagLabel(r.tag) } : null,
@@ -187,9 +187,7 @@ function Products() {
           ]} />
         </div>
       ) : null}
-      <div className="filters">
-        <div className="field search"><input type="search" placeholder="Search name or SAP code…" aria-label="Search products" value={q} onChange={(e) => setQ(e.target.value)} /></div>
-      </div>
+      <ListToolbar search={{ value: q, onChange: setQ, placeholder: 'Search name or SAP code…' }} summary={q ? `${rows.length} of ${visible.length}` : undefined} />
       <DataTable rows={rows} onRow={admin ? setEditing : undefined} empty="No products match." columns={[
         { key: 'name', label: 'Product', sort: (p) => p.name.toLowerCase(), render: (p) => <div><strong>{p.name}</strong>
           {p.active ? null : <> <Badge text="Inactive" kind="bad" /></>}{p.approved ? null : <> <Badge text="Waiting for approval" kind="warn" /></>}</div> },
@@ -304,7 +302,7 @@ function History() {
     <div>
       <h2>Change history</h2>
       <p className="muted">The latest 300 changes to masters, directories, contacts and products.</p>
-      <Table rows={rows} empty="No changes recorded yet." columns={[
+      <Table rows={rows} empty="No changes recorded yet." search={{ placeholder: 'Search who, what…', text: (r) => [r.userName, r.label, r.changes].join(' ') }} columns={[
         { label: 'When', render: (r) => fmtDate(r.at) },
         { label: 'Who', render: (r) => r.userName ?? '–' },
         { label: 'What', render: (r) => r.label },

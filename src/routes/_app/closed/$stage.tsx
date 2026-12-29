@@ -2,7 +2,7 @@ import { Link, createFileRoute, notFound, useNavigate } from '@tanstack/react-ro
 import { PageHead } from '../../../components/PageHead.tsx'
 import { useState } from 'react'
 import { DataTable, parseTableState, stringifyTableState, type TableState } from '../../../components/DataTable.tsx'
-import { Field, fmtL, fmtMonth, fmtNum } from '../../../components/ui.tsx'
+import { Field, FiltersButton, fmtL, fmtMonth, fmtNum } from '../../../components/ui.tsx'
 import { listClosedFn } from '../../../lib/api.ts'
 import { closedSearch } from '../../../lib/schemas.ts'
 import { masterName, useIsManager, useMeta } from '../../../lib/session.ts'
@@ -46,29 +46,27 @@ function Closed() {
   const sum = (list: typeof rows, f: (r: (typeof rows)[number]) => number) => fmtNum(list.reduce((s, r) => s + f(r), 0))
   return (
     <div>
-      <PageHead title={page.title}>
+      <PageHead title={page.title} info={page.hint || undefined}>
+        {stage === 'dropped' ? <Link className="btn" to="/projects" search={{ dropped: 1 }}>Dropped projects →</Link> : null}
         {stage === 'lost' ? <Link className="btn" to="/closed/$stage" params={{ stage: 'dropped' }}>Dropped →</Link> : null}
         {stage === 'dropped' ? <Link className="btn" to="/closed/$stage" params={{ stage: 'lost' }}>← Lost orders</Link> : null}
       </PageHead>
-      {page.hint ? <p className="muted" style={{ marginTop: -8 }}>{page.hint}</p> : null}
-      <div className="toolbar">
-        <button type="button" onClick={() => setShowFilters((v) => !v)} aria-expanded={showFilters}>
-          Filters{activeFilters ? <span className="count">{activeFilters}</span> : null} {showFilters ? '▴' : '▾'}
-        </button>
-        {activeFilters ? <Link to="/closed/$stage" params={{ stage }} search={(s) => ({ t: s.t })}>Clear filters</Link> : null}
-      </div>
-      {showFilters ? (
-        <div className="card filter-panel">
-          <div className="filters">
-            {manager ? <Field name="owner" label="Salesperson" type="select" placeholder="Everyone" value={search.owner ?? ''} onChange={set('owner')}
-              options={meta.users.map((u) => [u.id, u.name] as [number, string])} /> : null}
-            <Field name="from" label="From month" type="month" value={search.from ?? ''} onChange={set('from')} />
-            <Field name="to" label="To month" type="month" value={search.to ?? ''} onChange={set('to')} />
+      <DataTable rows={rows} state={tableState} onState={setTableState} footer empty={page.empty} search="Search project, opportunity, account, PA / PBA…"
+        summary={<>{rows.length} {rows.length === 1 ? 'opportunity' : 'opportunities'} · {fmtL(total)}</>}
+        toolbar={<>
+          <FiltersButton open={showFilters} onToggle={() => setShowFilters((v) => !v)} count={activeFilters} />
+          {activeFilters ? <Link to="/closed/$stage" params={{ stage }} search={(s) => ({ t: s.t })}>Clear filters</Link> : null}
+        </>}
+        panel={showFilters ? (
+          <div className="card filter-panel">
+            <div className="filters">
+              {manager ? <Field name="owner" label="Salesperson" type="select" placeholder="Everyone" value={search.owner ?? ''} onChange={set('owner')}
+                options={meta.users.map((u) => [u.id, u.name] as [number, string])} /> : null}
+              <Field name="from" label="From month" type="month" value={search.from ?? ''} onChange={set('from')} />
+              <Field name="to" label="To month" type="month" value={search.to ?? ''} onChange={set('to')} />
+            </div>
           </div>
-        </div>
-      ) : null}
-      <p className="muted">{rows.length} {rows.length === 1 ? 'opportunity' : 'opportunities'} · {fmtL(total)}</p>
-      <DataTable rows={rows} state={tableState} onState={setTableState} footer empty={page.empty}
+        ) : null}
         onRow={(r) => navigate({ to: '/opportunities/$id', params: { id: r.id } })}
         columns={[
           { key: 'month', label: stage === 'won' ? 'Won month' : stage === 'lost' ? 'Lost month' : 'Month', sort: (r) => r.outcomeMonth, filter: 'month', value: (r) => r.outcomeMonth,
@@ -77,7 +75,7 @@ function Closed() {
           { key: 'project', label: 'Project', sort: (r) => r.projectName.toLowerCase(), filter: 'values', value: (r) => r.projectName, render: (r) => <strong>{r.projectName}</strong> },
           { key: 'opportunity', label: 'Opportunity', sort: (r) => r.name.toLowerCase(), render: (r) => r.name },
           { key: 'account', label: 'Account', sort: (r) => (r.accountName ?? '').toLowerCase(), filter: 'values', value: (r) => r.accountName ?? '', render: (r) => r.accountName },
-          { key: 'partners', label: 'Applicator / distributor', filter: 'values', value: (r) => [...r.applicatorNames, r.distributorName].filter(Boolean),
+          { key: 'partners', label: 'PA / PBA', filter: 'values', value: (r) => [...r.applicatorNames, r.distributorName].filter(Boolean),
             render: (r) => <>{r.applicatorNames.length ? <div><span className="muted">PA </span>{r.applicatorNames.join(', ')}</div> : null}
               {r.distributorName ? <div><span className="muted">PBA </span>{r.distributorName}</div> : null}</> },
           stage === 'won' && { key: 'won', label: 'Won value (₹ L)', num: true, sort: (r) => r.wonValueL ?? 0, filter: 'range', value: (r) => r.wonValueL ?? 0,

@@ -12,6 +12,14 @@ type Revision = Awaited<ReturnType<typeof listSpasFn>>[number]
 
 const download = (id: number) => { window.location.href = `/api/export/spa-${id}.xlsx` }
 
+/** YYYY-MM-DD plus n months (the 31st becomes the month's last day), as on the server. */
+const plusMonths = (day: string, n: number) => {
+  const [y, mo, d] = day.split('-').map(Number)
+  if (!y || !mo || !d) return ''
+  const last = new Date(Date.UTC(y, mo - 1 + n + 1, 0)).getUTCDate()
+  return new Date(Date.UTC(y, mo - 1 + n, Math.min(d, last))).toISOString().slice(0, 10)
+}
+
 export function SpaDialog({ opportunityId, onClose }: { opportunityId: number; onClose: () => void }) {
   const meta = useMeta()
   const { toast } = useFeedback()
@@ -40,10 +48,9 @@ export function SpaDialog({ opportunityId, onClose }: { opportunityId: number; o
     setError(null); setBusy(true)
     try {
       const row = await createSpaFn({ data: { id: opportunityId, input } })
-      toast(`SPA-${row.revision} saved`)
+      toast(`SPA-${row.revision} saved and downloaded`)
       download(row.id)
-      setMaking(false)
-      await reload()
+      onClose() // back to the opportunity
     } catch (e) { setError((e as Error).message) } finally { setBusy(false) }
   }
 
@@ -57,7 +64,7 @@ export function SpaDialog({ opportunityId, onClose }: { opportunityId: number; o
               <table className="lines"><thead><tr><th>SPA</th><th>Made</th><th>By</th><th className="num">Total (₹ L)</th><th /></tr></thead>
                 <tbody>{revisions.map((r) => (
                   <tr key={r.id}><td><strong>SPA-{r.revision}</strong></td><td>{fmtDate(r.createdAt)}</td><td>{r.createdByName ?? '–'}</td>
-                    <td className="num">{fmtNum(r.totalL)}</td><td><button type="button" className="link" onClick={() => download(r.id)}>Download Excel</button></td></tr>
+                    <td className="num">{fmtNum(r.totalL)}</td><td><button type="button" className="link" onClick={() => { download(r.id); onClose() }}>Download Excel</button></td></tr>
                 ))}</tbody></table>
               {!making ? <div className="form-actions"><button type="button" className="primary" onClick={() => setMaking(true)}>+ New revision</button></div> : null}
             </div>
@@ -74,14 +81,17 @@ export function SpaDialog({ opportunityId, onClose }: { opportunityId: number; o
                 <SearchSelect ariaLabel="Customer" value={input.customerId ? String(input.customerId) : ''} options={customers}
                   onChange={(v) => {
                     const c = companies.find((x) => x.id === Number(v))
-                    setInput((i) => (i ? { ...i, customerId: v ? Number(v) : null, customerCode: c?.sapCustomerCode || i.customerCode } : i))
+                    // The customer's SAP code and payment terms are filled in (both can still be changed)
+                    setInput((i) => (i ? { ...i, customerId: v ? Number(v) : null, customerCode: c?.sapCustomerCode || i.customerCode,
+                      paymentTermId: c?.paymentTermId ?? i.paymentTermId } : i))
                   }} />
               </div>
               <Field name="spaCode" label="Customer code" value={input.customerCode} onChange={(v) => set('customerCode', v)} hint="From the company's SAP customer code, if set" />
               <Field name="spaPayment" label="Payment terms" type="select" required options={masterOptions(meta, 'paymentTerm', input.paymentTermId)}
-                value={input.paymentTermId ?? ''} onChange={(v) => set('paymentTermId', v ? Number(v) : null)} />
-              <Field name="spaFrom" label="Valid from" type="date" required value={input.validFrom} onChange={(v) => set('validFrom', v)} />
-              <Field name="spaTill" label="Valid till" type="date" value={input.validTill} onChange={(v) => set('validTill', v)} />
+                value={input.paymentTermId ?? ''} onChange={(v) => set('paymentTermId', v ? Number(v) : null)} hint="From the customer, if set" />
+              <Field name="spaFrom" label="Valid from" type="date" required value={input.validFrom}
+                onChange={(v) => setInput((i) => (i ? { ...i, validFrom: v, validTill: plusMonths(v, 3) } : i))} />
+              <Field name="spaTill" label="Valid till" type="date" value={input.validTill} onChange={(v) => set('validTill', v)} hint="3 months from “valid from”; can be changed" />
               <Field name="spaTax" label="Tax / freight" type="select" required noBlank options={masterOptions(meta, 'taxTerm', input.taxTermId)}
                 value={input.taxTermId ?? ''} onChange={(v) => set('taxTermId', v ? Number(v) : null)} />
               <Field name="spaOrc" label="ORC (if any) % with details" value={input.orc} onChange={(v) => set('orc', v)} />

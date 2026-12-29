@@ -8,6 +8,7 @@ import '@tanstack/react-start/server-only'
 //   the live automatic values count (and the order is due). Balance = ordered − billed from award; spill over = balance − this year.
 // - Status: active, on hold, short-closed (with a reason), completed (automatically when everything is billed).
 import { and, asc, desc, eq, inArray, sql } from 'drizzle-orm'
+import { alias } from 'drizzle-orm/pg-core'
 import type { DB } from './db.ts'
 import {
   activity, applicationAreas, billingEntries, companies, masterItems, opportunities, productLines, products, projections, projects, settings, users,
@@ -18,7 +19,7 @@ import { isManager } from './access.ts'
 import { listMasters } from './masters.ts'
 import { listProjects, loadOpportunity, type ProjectFilters } from './projects.ts'
 import { linePacks, MONTH } from '../lib/masters.ts'
-import { autoProjection, canProject, cycleMonths, projectionCycle, WINDOW_MODES } from '../lib/oih.ts'
+import { autoProjection, canProject, cycleMonths, projectFrom, projectionCycle, WINDOW_MODES } from '../lib/oih.ts'
 
 export const OIH_STATUSES = { active: 'Active', on_hold: 'On hold', short_closed: 'Short-closed', completed: 'Completed' } as const
 export type OihStatus = keyof typeof OIH_STATUSES
@@ -182,14 +183,16 @@ async function ensureFrozen(db: DB) {
 }
 
 export async function listOrders(db: DB, user: PublicUser, f: { owner?: number; status?: string } = {}) {
+  const pa = alias(companies, 'pa'), pba = alias(companies, 'pba')
   const won = await wonStatusIds(db)
   if (!won.length) return []
   const rows = await db.select({
     id: opportunities.id, name: opportunities.name, projectId: projects.id, projectName: projects.name, ownerId: projects.ownerId,
     ownerName: users.name, accountName: companies.name, outcomeMonth: opportunities.outcomeMonth, oihStatus: opportunities.oihStatus,
-    execStart: opportunities.execStart, durationMonths: opportunities.durationMonths,
+    execStart: opportunities.execStart, durationMonths: opportunities.durationMonths, applicatorName: pa.name, distributorName: pba.name,
   }).from(opportunities).innerJoin(projects, eq(projects.id, opportunities.projectId)).innerJoin(users, eq(users.id, projects.ownerId))
     .leftJoin(companies, eq(companies.id, projects.accountId))
+    .leftJoin(pa, eq(pa.id, opportunities.applicatorId)).leftJoin(pba, eq(pba.id, opportunities.distributorId))
     .where(and(inArray(opportunities.salesStatusId, won), isManager(user) ? undefined : eq(projects.ownerId, user.id),
       f.owner && isManager(user) ? eq(projects.ownerId, f.owner) : undefined, f.status ? eq(opportunities.oihStatus, f.status) : undefined))
     .orderBy(desc(opportunities.outcomeMonth), desc(opportunities.id))
@@ -306,9 +309,8 @@ export async function listProjections(db: DB, user: PublicUser, f: { owner?: num
 }
 export type ProjectionList = Awaited<ReturnType<typeof listProjections>>
 
-export interface ProjectionEntry {
-  opportunityId: number; productId: number; action: 'save' | 'confirm' | 'reset'; nextMonthPacks?: number; cyPacks?: number; next3Packs?: number
-}
+/** One product of an order: save a typed next month (the rest follows), confirm the automatic values, or go back to them. */
+export interface ProjectionEntry { opportunityId: number; productId: number; action: 'save' | 'confirm' | 'reset'; nextMonthPacks?: number }
 
 /**
  * Saves this cycle's projections, for any number of orders at once: typed values (manual), the automatic values
@@ -320,7 +322,6 @@ export async function saveProjections(db: DB, user: PublicUser, entries: Project
   const { cycle, state } = projectionCycle(todayIST())
   if (!canProject(await windowMode(db), state, isManager(user)))
     throw new ForbiddenError(state === 'manager' ? 'The window closed on the 25th: only a manager can change projections today' : 'The projection window is closed')
-  const { crossesYear } = cycleMonths(cycle)
   const byOrder = new Map<number, ProjectionEntry[]>()
   for (const e of entries) byOrder.set(e.opportunityId, [...(byOrder.get(e.opportunityId) ?? []), e])
   // Check everything first, so a mistake on one order saves nothing
@@ -335,13 +336,17 @@ export async function saveProjections(db: DB, user: PublicUser, entries: Project
       const r = lines.find((x) => x.productId === e.productId)
       if (!r) throw new ValidationError(`${o.projectName} › ${o.name}: a product is not on this order`)
       if (e.action === 'reset') { resets.push(r.productId); continue }
-      const v = e.action === 'confirm' ? r.auto : { nextMonthPacks: Number(e.nextMonthPacks ?? 0), cyPacks: Number(e.cyPacks), next3Packs: Number(e.next3Packs) }
-      if (!v) throw new ValidationError(`${o.projectName} › ${o.name} · ${r.product}: there is no automatic projection (no execution start or duration), so enter it`)
-      if (![v.nextMonthPacks, v.cyPacks, v.next3Packs].every((x) => x >= 0 && x <= 1e7)) throw new ValidationError(`${o.projectName} › ${o.name} · ${r.product}: projections must be numbers, 0 or more`)
-      if (v.nextMonthPacks > v.next3Packs + 1e-9) throw new ValidationError(`${o.projectName} › ${o.name} · ${r.product}: next month can’t be more than the next 3 months`)
-      if (v.cyPacks > r.balancePacks + 1e-9) throw new ValidationError(`${o.projectName} › ${o.name} · ${r.product}: this year (${v.cyPacks}) is more than the balance (${r.balancePacks} packs)`)
-      if (v.next3Packs > r.balancePacks + 1e-9) throw new ValidationError(`${o.projectName} › ${o.name} · ${r.product}: the next 3 months (${v.next3Packs}) are more than the balance (${r.balancePacks} packs)`)
-      if (!crossesYear && v.next3Packs > v.cyPacks + 1e-9) throw new ValidationError(`${o.projectName} › ${o.name} · ${r.product}: the next 3 months can’t be more than this year`)
+      const label = `${o.projectName} › ${o.name} · ${r.product}`
+      let v: Projection | null
+      if (e.action === 'confirm') {
+        v = r.auto
+        if (!v) throw new ValidationError(`${label}: there is no automatic projection (no execution start or duration): type next month, or set the execution`)
+      } else {
+        const nm = Number(e.nextMonthPacks)
+        if (!(nm >= 0) || nm > 1e7) throw new ValidationError(`${label}: next month must be a number, 0 or more`)
+        if (nm > r.balancePacks + 1e-9) throw new ValidationError(`${label}: next month (${nm}) is more than the balance (${r.balancePacks} packs)`)
+        v = projectFrom(r.balancePacks, o.execStart, o.durationMonths, cycle, nm)!
+      }
       rows.push({ productId: r.productId, nextMonthPacks: v.nextMonthPacks, cyPacks: v.cyPacks, next3Packs: v.next3Packs, source: e.action === 'confirm' ? 'confirmed' : 'manual' })
     }
     plan.push({ o, rows, resets })

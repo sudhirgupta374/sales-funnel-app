@@ -99,7 +99,7 @@ async function load() {
     for (const [n, designation, phone] of people) await svc.saveContact(db, team[owner], c.id, null, { name: n, designation, phone })
     co[name] = c.id
   }
-  await company('vinayak', 'account', 'Lodha Group (Macrotech Developers)', { accountType: 'DEVELOPER', coverage: 'NATIONAL', focusedSector: 'BUILDINGS', annualTurnoverCr: 13000 },
+  await company('vinayak', 'account', 'Lodha Group (Macrotech Developers)', { accountType: 'DEVELOPER', coverage: 'NATIONAL', focusedSector: 'BUILDINGS' },
     [['Rahul Mehta', 'Purchase manager', '9800000001'], ['Neha Shah', 'Design manager', '9800000002']])
   await company('aman', 'account', 'Kalpataru Limited', { accountType: 'DEVELOPER', coverage: 'REGIONAL', focusedSector: 'BUILDINGS' }, [['Sanjay Kulkarni', 'Contracts head', '9800000003']])
   await company('satilal', 'account', 'L&T Constructions', { accountType: 'EPC', coverage: 'NATIONAL', focusedSector: 'MIXED' }, [['K. Raman', 'Purchase manager', '9800000004']])

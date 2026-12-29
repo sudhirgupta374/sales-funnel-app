@@ -25,6 +25,8 @@ export const projectsSearch = z.object({
   category: optId,
   convFrom: optMonth,
   convTo: optMonth,
+  /** dropped projects instead of the active ones */
+  dropped: z.literal(1).optional().catch(undefined),
   /** column sort / filters of the table (JSON, see DataTable) */
   t: z.string().max(4000).optional().catch(undefined),
 })
@@ -66,7 +68,7 @@ export const addCity = z.object({ stateId: id, name: z.string().max(200), allowD
 export const similarCity = z.object({ stateId: id, name: z.string().max(200) })
 export const projectFilters = z.object({
   q: optText, stage: optText, owner: optId, cluster: optText, account: optId, segment: optId, productSegment: optId,
-  category: optId, convFrom: optMonth, convTo: optMonth, mustWin: z.boolean().optional(),
+  category: optId, convFrom: optMonth, convTo: optMonth, mustWin: z.boolean().optional(), dropped: z.coerce.boolean().optional(),
 }).partial()
 export const closedFilters = z.object({ stage: z.enum(['won', 'lost', 'dropped']), owner: optId, from: optMonth, to: optMonth })
 
@@ -91,6 +93,17 @@ export const saveAreas = z.object({
   changeReason: z.string().max(1000).optional(),
 })
 
+export const splitOpportunity = z.object({
+  id, applicatorId: id, parts: z.array(z.object({ srcAreaId: id, qty: num })).max(100), reason: z.string().max(1000).optional(),
+})
+
+export const copyOpportunity = z.object({
+  id, name: z.string().max(200), applicatorId: id.nullable().optional(), distributorId: id.nullable().optional(), expectedConv: z.string().regex(MONTH),
+})
+
+export const deleteWithConfirm = z.object({ id, confirmName: z.string().max(200).optional() })
+export const dropProject = z.object({ id, reason: z.string().max(1000) })
+
 const dateOrEmpty = z.string().trim().regex(/^(\d{4}-\d{2}-\d{2})?$/).catch('')
 export const spaInput = z.object({
   id,
@@ -109,6 +122,8 @@ export const spaInput = z.object({
 export const OIH_STATUS_KEYS = ['active', 'on_hold', 'short_closed', 'completed'] as const
 export const ordersSearch = z.object({
   owner: optId, status: z.enum(OIH_STATUS_KEYS).optional().catch(undefined), t: z.string().max(4000).optional().catch(undefined),
+  /** the short-closed and completed orders (a separate page) instead of the active and on-hold ones */
+  closed: z.literal(1).optional().catch(undefined),
 })
 export const orderFilters = z.object({ owner: optId, status: z.enum(OIH_STATUS_KEYS).optional() })
 export const billingInput = z.object({
@@ -118,12 +133,13 @@ export const billingInput = z.object({
 export const projectionInput = z.object({
   entries: z.array(z.object({
     opportunityId: id, productId: id, action: z.enum(['save', 'confirm', 'reset']),
-    nextMonthPacks: z.coerce.number().nonnegative().optional(), cyPacks: z.coerce.number().nonnegative().optional(),
-    next3Packs: z.coerce.number().nonnegative().optional(),
+    nextMonthPacks: z.coerce.number().nonnegative().optional(), // the rest of the projection is worked out from it
   })).min(1).max(2000),
 })
 export const executionInput = z.object({ id, execStart: z.string().max(7), durationMonths: z.coerce.number(), reason: z.string().max(500).catch('') })
 export const windowInput = z.object({ mode: z.enum(['auto', 'open', 'closed']) })
 export const projectionFilters = z.object({ owner: optId, order: optId })
-export const projectionsSearch = z.object({ owner: optId, order: optId, due: z.coerce.boolean().optional().catch(undefined) })
+export const projectionsSearch = z.object({ owner: optId, order: optId, due: z.coerce.boolean().optional().catch(undefined),
+  /** full: every column (this year, spill over), read-only; the default entry view shows balance, next month and next 3 months */
+  view: z.enum(['full']).optional().catch(undefined) })
 export const orderStatusInput = z.object({ id, status: z.enum(OIH_STATUS_KEYS), reason: z.string().max(500).catch('') })

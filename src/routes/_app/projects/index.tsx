@@ -2,11 +2,14 @@ import { Link, createFileRoute, useNavigate } from '@tanstack/react-router'
 import { useEffect, useState } from 'react'
 import { PageHead } from '../../../components/PageHead.tsx'
 import { DataTable, parseTableState, stringifyTableState, type TableState } from '../../../components/DataTable.tsx'
-import { Badge, Field, ProbBadge, fmtDate, fmtL, fmtMonth, fmtNum, plural, thisMonth } from '../../../components/ui.tsx'
+import { Badge, Field, FiltersButton, ListToolbar, ProbBadge, fmtDate, fmtL, fmtMonth, fmtNum, plural, thisMonth } from '../../../components/ui.tsx'
 import { STAGE_LABEL } from '../../../lib/masters.ts'
 import { listProjectsFn } from '../../../lib/api.ts'
 import { masterName, masterOptions, useIsManager, useMeta } from '../../../lib/session.ts'
 import { projectsSearch, type ProjectsSearch } from '../../../lib/schemas.ts'
+
+/** YYYY-MM of a date, in India time (shown as e.g. “Jan 2027”). */
+const monthOf = (d: Date | string) => new Date(d).toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' }).slice(0, 7)
 
 export const Route = createFileRoute('/_app/projects/')({
   // Full SSR: the list is the page, so it arrives in the first HTML response.
@@ -41,30 +44,25 @@ function Projects() {
   const openValue = rows.reduce((s, r) => s + r.openValueL, 0)
   const { t, ...serverFilters } = search
   const filtered = Object.values(serverFilters).some((v) => v !== undefined)
-  const activeFilters = Object.entries(serverFilters).filter(([k, v]) => k !== 'q' && v !== undefined).length
+  const activeFilters = Object.entries(serverFilters).filter(([k, v]) => k !== 'q' && k !== 'dropped' && v !== undefined).length
   const tableState = parseTableState(t)
   const setTableState = (s: TableState) => navigate({ search: (prev) => ({ ...prev, t: stringifyTableState(s) }), replace: true })
   const [showFilters, setShowFilters] = useState(false)
 
   return (
     <div>
-      <PageHead title="Projects">
+      <PageHead title={search.dropped ? 'Dropped projects' : 'Projects'} info={search.dropped ? 'Projects whose opportunities are all lost or dropped. Open one to restore it.' : undefined}>
+        {search.dropped ? <Link className="btn" to="/projects">← Projects</Link> : null}
         <a className="btn" href={`/api/export/open-log?${new URLSearchParams(Object.entries(serverFilters)
           .filter(([, v]) => v !== undefined).map(([k, v]) => [k, String(v)])).toString()}`}
-          title="Sheet 1: open opportunities · Sheet 2: won & lost — in the sales-log layout, following the Filters panel">Export log (Excel)</a>
-        <a className="btn" href="/api/export/projects">Export CSV</a>
+          title="Sheet 1: open opportunities · Sheet 2: won & lost — in the sales-log layout, following the Filters panel">Export log</a>
         <Link className="btn primary" to="/projects/new">+ New project</Link>
       </PageHead>
-      <div className="toolbar">
-        <div className="field search">
-          <label htmlFor="project-q" className="sr-only">Search</label>
-          <input id="project-q" type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search project, account, contact…" />
-        </div>
-        <button type="button" onClick={() => setShowFilters((v) => !v)} aria-expanded={showFilters}>
-          Filters{activeFilters ? <span className="count">{activeFilters}</span> : null} {showFilters ? '▴' : '▾'}
-        </button>
-        {activeFilters ? <Link to="/projects" search={(s) => ({ q: s.q, t: s.t })}>Clear filters</Link> : null}
-      </div>
+      <ListToolbar search={{ id: 'project-q', value: q, onChange: setQ, placeholder: 'Search project, account, contact…' }}
+        summary={<>{plural(rows.length, 'project')} · open value {fmtL(openValue)}</>}>
+        <FiltersButton open={showFilters} onToggle={() => setShowFilters((v) => !v)} count={activeFilters} />
+        {activeFilters ? <Link to="/projects" search={(s) => ({ q: s.q, t: s.t, dropped: s.dropped })}>Clear filters</Link> : null}
+      </ListToolbar>
       {showFilters ? (
         <div className="card filter-panel">
           <div className="filters">
@@ -79,7 +77,6 @@ function Projects() {
           </div>
         </div>
       ) : null}
-      <p className="muted">{plural(rows.length, 'project')} · open value {fmtL(openValue)}</p>
       <DataTable rows={rows} state={tableState} onState={setTableState} footer
         onRow={(r) => navigate({ to: '/projects/$id', params: { id: r.id } })}
         empty={filtered ? 'No projects match these filters.' : 'No projects yet. Click “+ New project” to add one.'}
@@ -110,7 +107,10 @@ function Projects() {
             const late = !!r.nextConv && r.nextConv < now
             return <span className={late ? 'bad-text' : ''} title={late ? 'Past the expected month' : undefined}>{fmtMonth(r.nextConv)}</span>
           } },
-          { key: 'updated', label: 'Last updated', sort: (r) => new Date(r.updatedAt).getTime(), render: (r) => <span className="muted">{fmtDate(r.updatedAt)}</span> },
+          { key: 'created', label: 'Created', sort: (r) => new Date(r.createdAt).getTime(), filter: 'month', value: (r) => monthOf(r.createdAt),
+            render: (r) => <span className="muted nowrap">{fmtMonth(monthOf(r.createdAt))}</span> },
+          { key: 'updated', label: 'Last updated', sort: (r) => new Date(r.updatedAt).getTime(), filter: 'month', value: (r) => monthOf(r.updatedAt),
+            render: (r) => <span className="muted nowrap" title={fmtDate(r.updatedAt)}>{fmtMonth(monthOf(r.updatedAt))}</span> },
         ]} />
     </div>
   )

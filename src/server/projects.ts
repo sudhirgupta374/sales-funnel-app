@@ -6,11 +6,11 @@ import { alias } from 'drizzle-orm/pg-core'
 import type { DB } from './db.ts'
 import {
   activity, applicationAreas, companies, contacts, masterItems, opportunities, opportunityCompetitors, productLines, products,
-  projectConsultants, projects, users, type MasterItem, type PublicUser,
+  projectConsultants, projects, users, type MasterItem, type Opportunity, type PublicUser,
 } from './schema.ts'
 import { clean } from './fields.ts'
 import { ForbiddenError, NotFoundError, ValidationError } from './errors.ts'
-import { getUser, isManager, requireRole, resolveOwner } from './access.ts'
+import { getUser, isAdmin, isManager, requireRole, resolveOwner } from './access.ts'
 import { listMasters, listWeights, requireMaster } from './masters.ts'
 import {
   categoryFor, COMPANY_KINDS, isEpcType, lineQty, POSITIONS, reasonFits, lineValueL, minProjectCost, MONTH, monthKey, MUST_WIN_LIMIT, PARTIAL_AWARD, type CompanyKind, type Stage,
@@ -26,6 +26,7 @@ const masterMap = async (db: DB): Promise<Masters> => new Map((await listMasters
 const stageOf = (m: Masters, statusId: number) => (m.get(statusId)?.tag || 'open') as Stage
 const ranges = (m: Masters) => [...m.values()].filter((x) => x.kind === 'projectCategory').sort((a, b) => (a.minValue ?? 0) - (b.minValue ?? 0))
 const fmtL = (v: number) => `₹${v.toFixed(2)} L`
+const masterName = (m: Masters, id: number | null) => (id == null ? '' : m.get(id)?.name ?? '')
 const STAGE_NAME: Record<Stage, string> = { open: 'Open', won: 'Won', lost: 'Lost', dropped: 'Dropped' }
 
 /** Salespeople see their own projects; managers and admins see everyone's. */
@@ -221,15 +222,57 @@ export async function updateProject(db: DB, user: PublicUser, id: number, input:
   return { id: prev.id }
 }
 
-export async function deleteProject(db: DB, user: PublicUser, id: number) {
-  requireRole(user, 'manager', 'admin')
+// ---------- delete / drop ----------
+// Anything can be deleted until a sales status changes: an opportunity only while it is open and its status has never
+// changed; a project only while all its opportunities can be. After that it is dropped instead (admins can still delete,
+// after typing the name to confirm).
+const canDeleteOpp = (stage: Stage, statusChanged: boolean) => stage === 'open' && !statusChanged
+function adminConfirm(user: PublicUser, name: string, confirmName: string | undefined, what: string) {
+  if (!isAdmin(user)) throw new ForbiddenError(what)
+  if ((confirmName ?? '').trim().toLowerCase() !== name.trim().toLowerCase()) throw new ValidationError(`Type the name “${name}” to confirm`)
+}
+
+export async function deleteProject(db: DB, user: PublicUser, id: number, confirmName?: string) {
   const p = await loadProject(db, user, id)
+  const m = await masterMap(db)
+  const opps = await db.select({ salesStatusId: opportunities.salesStatusId, statusChanged: opportunities.statusChanged }).from(opportunities).where(eq(opportunities.projectId, p.id))
+  if (!opps.every((o) => canDeleteOpp(stageOf(m, o.salesStatusId), o.statusChanged))) {
+    adminConfirm(user, p.name, confirmName, 'An opportunity’s status has changed, so this project can’t be deleted. Drop it once every opportunity is lost or dropped.')
+  }
   await db.delete(projects).where(eq(projects.id, p.id))
+}
+
+export async function dropProject(db: DB, user: PublicUser, id: number, reason: string) {
+  const p = await loadProject(db, user, id)
+  const m = await masterMap(db)
+  if (p.dropped) throw new ValidationError('This project is already dropped')
+  const why = String(reason ?? '').trim().slice(0, 1000)
+  if (!why) throw new ValidationError('Give a reason for dropping the project')
+  const opps = await db.select({ salesStatusId: opportunities.salesStatusId }).from(opportunities).where(eq(opportunities.projectId, p.id))
+  if (!opps.length) throw new ValidationError('This project has no opportunities: delete it instead')
+  if (!opps.every((o) => ['lost', 'dropped'].includes(stageOf(m, o.salesStatusId)))) throw new ValidationError('A project can be dropped only when all its opportunities are lost or dropped')
+  await db.transaction(async (tx) => {
+    const t = tx as unknown as DB
+    await t.update(projects).set({ dropped: true, droppedAt: new Date(), dropReason: why, mustWin: false, updatedAt: new Date() }).where(eq(projects.id, p.id))
+    await log(t, p.id, user.id, `Project dropped. Why: ${why}`)
+  })
+}
+
+export async function restoreProject(db: DB, user: PublicUser, id: number) {
+  const p = await loadProject(db, user, id)
+  if (!p.dropped) return
+  await db.transaction(async (tx) => {
+    const t = tx as unknown as DB
+    await t.update(projects).set({ dropped: false, droppedAt: null, dropReason: '', updatedAt: new Date() }).where(eq(projects.id, p.id))
+    await log(t, p.id, user.id, 'Project restored (no longer dropped)')
+  })
 }
 
 export interface ProjectFilters {
   q?: string; owner?: number; cluster?: string; account?: number; segment?: number; productSegment?: number
   category?: number; stage?: string; convFrom?: string; convTo?: string; mustWin?: boolean
+  /** dropped projects only (true), active only (default), or both ('all', for exports) */
+  dropped?: boolean | 'all'
 }
 
 export async function listProjects(db: DB, user: PublicUser, f: ProjectFilters = {}) {
@@ -239,6 +282,7 @@ export async function listProjects(db: DB, user: PublicUser, f: ProjectFilters =
   if (f.account) where.push(eq(projects.accountId, f.account))
   if (f.segment) where.push(eq(projects.businessSegmentId, f.segment))
   if (f.mustWin) where.push(eq(projects.mustWin, true))
+  if (f.dropped !== 'all') where.push(eq(projects.dropped, !!f.dropped))
   if (f.q) {
     const like = `%${f.q.replace(/[%_\\]/g, (c) => '\\' + c)}%`
     where.push(or(ilike(projects.name, like), ilike(companies.name, like), ilike(projects.contactName, like), ilike(projects.city, like), ilike(projects.location, like)))
@@ -306,6 +350,8 @@ export async function getProject(db: DB, user: PublicUser, id: number) {
     accountName: nameOf(p.accountId), epcName: nameOf(p.epcId),
     consultants: consultants.sort((a, b) => (m.get(a.roleId)?.sortOrder ?? 0) - (m.get(b.roleId)?.sortOrder ?? 0)),
     opportunities: opps, activity: log,
+    canDelete: opps.every((o) => o.canDelete),
+    canDrop: !p.dropped && opps.length > 0 && opps.every((o) => o.stage === 'lost' || o.stage === 'dropped'),
     openValueL: opps.filter((o) => o.stage === 'open').reduce((s, o) => s + o.valueL, 0),
     totalValueL: opps.reduce((s, o) => s + o.valueL, 0),
   }
@@ -325,6 +371,7 @@ async function listProjectOpportunities(db: DB, projectId: number, m: Masters) {
   const probs = await probabilities(db, m, rows)
   return rows.map((o) => ({
     ...o, stage: stageOf(m, o.salesStatusId), valueL: values.get(o.id)!.valueL, productSegmentIds: [...values.get(o.id)!.segmentIds],
+    canDelete: canDeleteOpp(stageOf(m, o.salesStatusId), o.statusChanged),
     probability: probs.get(o.id) ?? null,
     competitorIds: comps.filter((c) => c.opportunityId === o.id).map((c) => c.competitorId),
   }))
@@ -368,7 +415,7 @@ export async function getProjectContacts(db: DB, user: PublicUser, projectId: nu
 // ---------- opportunities ----------
 export async function loadOpportunity(db: DB, user: PublicUser, id: number) {
   const [row] = await db.select({
-    ...getTableColumns(opportunities), projectName: projects.name, ownerId: projects.ownerId, ownerName: users.name, projectMustWin: projects.mustWin,
+    ...getTableColumns(opportunities), projectName: projects.name, ownerId: projects.ownerId, ownerName: users.name, projectMustWin: projects.mustWin, projectDropped: projects.dropped,
   }).from(opportunities).innerJoin(projects, eq(projects.id, opportunities.projectId)).innerJoin(users, eq(users.id, projects.ownerId))
     .where(and(eq(opportunities.id, Number(id)), scope(user)))
   if (!row) throw new NotFoundError('Opportunity not found')
@@ -386,6 +433,14 @@ async function checkOpportunity(db: DB, m: Masters, o: Record<string, any>, comp
   }
 }
 
+const yesFlag = (v: unknown) => v === true || v === 'true' || v === 'on' || v === '1' || v === 'yes'
+
+/** At least one competitor, or "No competitor" (not both). */
+function checkCompetitorChoice(competitorIds: number[], noCompetitor: boolean) {
+  if (noCompetitor && competitorIds.length) throw new ValidationError('Either pick the competitors or tick “No competitor”, not both')
+  if (!noCompetitor && !competitorIds.length) throw new ValidationError('Mark at least one competitor (or tick “No competitor”)')
+}
+
 const parseIds = (v: unknown): number[] | undefined => {
   if (v === undefined) return undefined
   const list = Array.isArray(v) ? v : String(v ?? '').split(',')
@@ -394,6 +449,7 @@ const parseIds = (v: unknown): number[] | undefined => {
 
 export async function createOpportunity(db: DB, user: PublicUser, projectId: number, input: Record<string, unknown>) {
   const p = await loadProject(db, user, projectId)
+  if (p.dropped) throw new ValidationError('This project is dropped. Restore it first to add an opportunity')
   const m = await masterMap(db)
   if (!input.salesStatusId) {
     const def = [...m.values()].find((x) => x.kind === 'salesStatus' && x.tag === 'open' && x.locked)
@@ -405,6 +461,8 @@ export async function createOpportunity(db: DB, user: PublicUser, projectId: num
   for (const k of ['outcomeMonth', 'lostReasonId', 'winReasonId', 'reason2Id', 'reason3Id', 'ourPosition', 'competitorPosition', 'closeRemarks', 'durationMonths', 'execStart', 'tripartite', 'techService', 'quotationValueL']) delete data[k]
   data.specHandled = !!data.specHandled
   const competitorIds = parseIds(input.competitorIds) ?? []
+  data.noCompetitor = yesFlag(input.noCompetitor)
+  checkCompetitorChoice(competitorIds, data.noCompetitor)
   await checkOpportunity(db, m, data, competitorIds)
   const id = await db.transaction(async (tx) => {
     const t = tx as unknown as DB
@@ -435,7 +493,13 @@ async function planUpdate(db: DB, user: PublicUser, prev: LoadedOpportunity, m: 
     data.againstCompetitorId = a && a !== 'unknown' ? Number(a) : null
   }
   const competitorIds = parseIds(input.competitorIds)
+  if ('noCompetitor' in input || competitorIds !== undefined) data.noCompetitor = yesFlag(input.noCompetitor)
   const merged: Record<string, any> = { ...prev, ...data }
+  if (competitorIds !== undefined) checkCompetitorChoice(competitorIds, !!merged.noCompetitor)
+  // "No competitor": nobody to be won / lost against, so those answers are ignored
+  if (merged.noCompetitor) for (const k of ['againstUnknown', 'againstCompetitorId', 'competitorPosition']) { delete data[k]; merged[k] = (prev as any)[k] }
+  const marked = competitorIds ?? (await db.select({ c: opportunityCompetitors.competitorId }).from(opportunityCompetitors)
+    .where(eq(opportunityCompetitors.opportunityId, prev.id))).map((r) => r.c)
   const before = stageOf(m, prev.salesStatusId)
   const after = stageOf(m, merged.salesStatusId)
   const same = (k: string) => String(data[k] ?? '') === String((prev as any)[k] ?? '')
@@ -455,6 +519,8 @@ async function planUpdate(db: DB, user: PublicUser, prev: LoadedOpportunity, m: 
     merged.outcomeMonth = ''; merged.lostReasonId = null; merged.closeRemarks = ''
   } else {
     if (!merged.outcomeMonth) merged.outcomeMonth = monthKey(today)
+    if ((before !== after || ('outcomeMonth' in data && !same('outcomeMonth'))) && after !== 'dropped' && merged.outcomeMonth > monthKey(today))
+      throw new ValidationError(`The ${after === 'won' ? 'won' : 'lost'} month can’t be later than this month`)
     if (after === 'lost') {
       if (!merged.lostReasonId) throw new ValidationError('Choose the main reason for the loss')
       const r = await requireMaster(db, 'lostReason', merged.lostReasonId, 'Lost reason')
@@ -469,11 +535,17 @@ async function planUpdate(db: DB, user: PublicUser, prev: LoadedOpportunity, m: 
     // The quotation value is asked when the opportunity is won or lost
     if (before !== after && !(Number(merged.quotationValueL) > 0)) throw new ValidationError('Give the quotation value (₹ L)')
     if (!(POSITIONS as readonly string[]).includes(merged.ourPosition)) throw new ValidationError('Choose the MYK position (L1, L2, … or Not known)')
-    if (!merged.againstUnknown) {
-      if (!merged.againstCompetitorId) throw new ValidationError(`Choose who it was ${after} against (or Not known)`)
-      if (m.get(merged.againstCompetitorId)?.kind !== 'competitor') throw new ValidationError('The competitor it was won / lost against is not valid')
-    } else merged.againstCompetitorId = null
-    if (!(POSITIONS as readonly string[]).includes(merged.competitorPosition)) throw new ValidationError('Choose the competitor’s position (L1, L2, … or Not known)')
+    if (merged.noCompetitor) {
+      // No competitor: nobody to be won / lost against
+      merged.againstCompetitorId = null; merged.againstUnknown = false; merged.competitorPosition = ''
+    } else {
+      if (!merged.againstUnknown) {
+        if (!merged.againstCompetitorId) throw new ValidationError(`Choose the competitor it was ${after} against (or Not known)`)
+        if (m.get(merged.againstCompetitorId)?.kind !== 'competitor') throw new ValidationError('The competitor it was won / lost against is not valid')
+        if ('againstCompetitorId' in data && !marked.includes(merged.againstCompetitorId)) throw new ValidationError('Pick one of the competitors marked on this opportunity')
+      } else merged.againstCompetitorId = null
+      if (!(POSITIONS as readonly string[]).includes(merged.competitorPosition)) throw new ValidationError('Choose the competitor’s position (L1, L2, … or Not known)')
+    }
     const main = after === 'won' ? merged.winReasonId : merged.lostReasonId
     for (const [k, label] of [['reason2Id', 'Second reason'], ['reason3Id', 'Third reason']] as const) {
       if (!merged[k]) { merged[k] = null; continue }
@@ -505,7 +577,7 @@ async function planUpdate(db: DB, user: PublicUser, prev: LoadedOpportunity, m: 
 
   const set = {
     name: merged.name, salesStatusId: merged.salesStatusId, expectedConv: merged.expectedConv, specStatusId: merged.specStatusId,
-    applicatorId: merged.applicatorId, distributorId: merged.distributorId, remarks: merged.remarks, specHandled: !!merged.specHandled,
+    applicatorId: merged.applicatorId, distributorId: merged.distributorId, remarks: merged.remarks, specHandled: !!merged.specHandled, noCompetitor: !!merged.noCompetitor,
     outcomeMonth: merged.outcomeMonth, lostReasonId: merged.lostReasonId, winReasonId: merged.winReasonId, closeRemarks: merged.closeRemarks,
     reason2Id: merged.reason2Id, reason3Id: merged.reason3Id, ourPosition: merged.ourPosition ?? '',
     againstCompetitorId: merged.againstCompetitorId, againstUnknown: !!merged.againstUnknown, competitorPosition: merged.competitorPosition ?? '',
@@ -522,7 +594,7 @@ async function planUpdate(db: DB, user: PublicUser, prev: LoadedOpportunity, m: 
   const why = reason ? `. Why: ${reason}` : ''
   if (merged.salesStatusId !== prev.salesStatusId) {
     const vs = after === 'won' || after === 'lost'
-      ? `; MYK ${merged.ourPosition}, ${after} against ${merged.againstUnknown ? 'not known' : m.get(merged.againstCompetitorId)?.name} (${merged.competitorPosition})` : ''
+      ? `; MYK ${merged.ourPosition}, ${merged.noCompetitor ? 'no competitor' : `${after} against ${merged.againstUnknown ? 'not known' : m.get(merged.againstCompetitorId)?.name} (${merged.competitorPosition})`}` : ''
     const extra = (after === 'lost' ? ` (reason: ${m.get(merged.lostReasonId)?.name})` : after === 'dropped' ? ` (${merged.closeRemarks})` : wonDetails) + vs
     const verb = before !== 'open' && after === 'open' ? 'Reopened' : 'Status changed'
     logs.push(`${verb}: ${m.get(prev.salesStatusId)?.name} → ${m.get(merged.salesStatusId)?.name}${extra}${why}`)
@@ -537,7 +609,8 @@ async function planUpdate(db: DB, user: PublicUser, prev: LoadedOpportunity, m: 
 
 /** Writes a planned update (inside the caller's transaction). */
 async function applyUpdate(t: DB, user: PublicUser, prev: LoadedOpportunity, plan: Plan, extraLogs: string[] = []) {
-  await t.update(opportunities).set(plan.set).where(eq(opportunities.id, prev.id))
+  const statusMoved = plan.set.salesStatusId != null && plan.set.salesStatusId !== prev.salesStatusId
+  await t.update(opportunities).set(statusMoved ? { ...plan.set, statusChanged: true } : plan.set).where(eq(opportunities.id, prev.id))
   if (plan.competitorIds) {
     await t.delete(opportunityCompetitors).where(eq(opportunityCompetitors.opportunityId, prev.id))
     if (plan.competitorIds.length) await t.insert(opportunityCompetitors).values(plan.competitorIds.map((c) => ({ opportunityId: prev.id, competitorId: c })))
@@ -558,6 +631,7 @@ export async function updateOpportunity(db: DB, user: PublicUser, id: number, in
   const prev = await loadOpportunity(db, user, id)
   const m = await masterMap(db)
   const plan = await planUpdate(db, user, prev, m, input, today)
+  if (prev.projectDropped && plan.after === 'open' && plan.before !== 'open') throw new ValidationError('This project is dropped. Restore it first to reopen an opportunity')
   await db.transaction(async (tx) => {
     const t = tx as unknown as DB
     await applyUpdate(t, user, prev, plan)
@@ -627,10 +701,10 @@ export async function winOpportunity(db: DB, user: PublicUser, id: number, w: Wi
       const comps = await t.select().from(opportunityCompetitors).where(eq(opportunityCompetitors.opportunityId, prev.id))
       const [o] = await t.insert(opportunities).values({
         projectId: prev.projectId, name: balanceName, salesStatusId: status.id, specStatusId: prev.specStatusId,
-        applicatorId: prev.applicatorId, distributorId: prev.distributorId, specHandled: prev.specHandled, balanceOfId: prev.id,
+        applicatorId: prev.applicatorId, distributorId: prev.distributorId, specHandled: prev.specHandled, balanceOfId: prev.id, noCompetitor: prev.noCompetitor,
         ...(choice === 'open'
           ? { expectedConv: w.balanceConv! }
-          : { expectedConv: prev.expectedConv, outcomeMonth, lostReasonId: reason!.id, closeRemarks: `Rest of “${prev.name}” after a partial award`,
+          : { expectedConv: prev.expectedConv, outcomeMonth, lostReasonId: reason!.id, statusChanged: true, closeRemarks: `Rest of “${prev.name}” after a partial award`,
               ourPosition: 'Not known', againstUnknown: true, competitorPosition: 'Not known' }),
       }).returning({ id: opportunities.id })
       if (comps.length) await t.insert(opportunityCompetitors).values(comps.map((c) => ({ opportunityId: o.id, competitorId: c.competitorId })))
@@ -644,12 +718,16 @@ export async function winOpportunity(db: DB, user: PublicUser, id: number, w: Wi
   return { id: prev.id, balanceId: newId, wonValue, balanceValue }
 }
 
-export async function deleteOpportunity(db: DB, user: PublicUser, id: number) {
+export async function deleteOpportunity(db: DB, user: PublicUser, id: number, confirmName?: string) {
   const o = await loadOpportunity(db, user, id)
   const m = await masterMap(db)
-  if (stageOf(m, o.salesStatusId) !== 'open' && !isManager(user)) throw new ForbiddenError('Only a manager can delete a closed opportunity')
+  if (!canDeleteOpp(stageOf(m, o.salesStatusId), o.statusChanged)) {
+    adminConfirm(user, o.name, confirmName, 'This opportunity’s status has changed, so it can’t be deleted. Mark it Dropped instead.')
+  }
   await db.transaction(async (tx) => {
     const t = tx as unknown as DB
+    await t.update(opportunities).set({ splitFromId: null }).where(eq(opportunities.splitFromId, o.id))
+    await t.update(opportunities).set({ balanceOfId: null }).where(eq(opportunities.balanceOfId, o.id))
     await t.delete(opportunities).where(eq(opportunities.id, o.id))
     await log(t, o.projectId, user.id, `Opportunity “${o.name}” deleted`)
     if (o.projectMustWin && !(await openOpportunityCount(t, o.projectId, m))) {
@@ -685,8 +763,12 @@ export async function getOpportunity(db: DB, user: PublicUser, id: number) {
     split.set(who, (split.get(who) ?? 0) + a.lines.reduce((x, l) => x + lineValueL(a.qty, l.consumption, l.rate, l.packSize), 0))
   }
   const probability = (await probabilities(db, m, [o])).get(o.id) ?? null
+  const related = await db.select({ id: opportunities.id, name: opportunities.name }).from(opportunities)
+    .where(or(eq(opportunities.splitFromId, o.id), o.splitFromId ? eq(opportunities.id, o.splitFromId) : sql`false`))
+  const splitFromName = related.find((r) => r.id === o.splitFromId)?.name ?? null
+  const splitInto = related.filter((r) => r.id !== o.splitFromId)
   const applicatorSplit = [...split.entries()].map(([id, v]) => ({ id, name: id ? partnerName(id) : '', valueL: v }))
-  return { ...o, stage: stageOf(m, o.salesStatusId), competitorIds: comps.map((c) => c.competitorId), areas: withLines, valueL, activity: notes, applicatorSplit, probability,
+  return { ...o, canDelete: canDeleteOpp(stageOf(m, o.salesStatusId), o.statusChanged), stage: stageOf(m, o.salesStatusId), competitorIds: comps.map((c) => c.competitorId), areas: withLines, valueL, activity: notes, applicatorSplit, probability, splitFromName, splitInto,
     applicatorName: partnerName(o.applicatorId), distributorName: partnerName(o.distributorId) }
 }
 export type OpportunityDetail = Awaited<ReturnType<typeof getOpportunity>>
@@ -701,9 +783,6 @@ async function resolveAreas<T extends AreaInput>(db: DB, m: Masters, areas: T[])
   if (areas.length > 100) throw new ValidationError('Too many application areas')
   const productIds = [...new Set(areas.flatMap((a) => a.lines.map((l) => l.productId)))]
   const productRows = productIds.length ? await db.select().from(products).where(inArray(products.id, productIds)) : []
-  const applicatorIds = [...new Set(areas.map((a) => a.applicatorId).filter((x): x is number => x != null))]
-  const applicators = applicatorIds.length
-    ? await db.select({ id: companies.id }).from(companies).where(and(inArray(companies.id, applicatorIds), eq(companies.kind, 'partner'), eq(companies.isApplicator, true))) : []
   return areas.map((a, i) => {
     const n = `Application area ${i + 1}`
     if (m.get(a.areaId)?.kind !== 'applicationArea') throw new ValidationError(`${n}: choose the area of application`)
@@ -711,9 +790,8 @@ async function resolveAreas<T extends AreaInput>(db: DB, m: Masters, areas: T[])
     const unit = m.get(a.unitId)
     if (unit?.kind !== 'unit' || unit.tag === 'product') throw new ValidationError(`${n}: choose an area unit`)
     if (a.lines.length > 50) throw new ValidationError(`${n}: too many products`)
-    if (a.applicatorId != null && !applicators.some((x) => x.id === a.applicatorId)) throw new ValidationError(`${n}: the applicator is not valid`)
     return {
-      ...a, applicatorId: a.applicatorId ?? null,
+      ...a, applicatorId: null, // one applicator per opportunity: a different applicator's part is split off
       lines: a.lines.map((l, j) => {
         const p = productRows.find((x) => x.id === l.productId)
         if (!p) throw new ValidationError(`${n}, product ${j + 1}: choose a product`)
@@ -765,6 +843,160 @@ export async function saveAreas(db: DB, user: PublicUser, opportunityId: number,
   return getOpportunity(db, user, o.id)
 }
 
+// ---------- split between applicators ----------
+// One opportunity = one applicator. "Split" gives part of the scope to another applicator as a separate opportunity
+// ("<name> – <applicator>") under the same project, with the same products, consumptions, rates, competitors,
+// specification and distributor. A won one stays won: its won value and quotation value are divided in proportion.
+export interface SplitInput { applicatorId: number; parts: { srcAreaId: number; qty: number }[]; reason?: string }
+
+const withApplicator = (name: string, applicator: string) => {
+  const base = name.trim()
+  if (!applicator || base.toLowerCase().endsWith(`– ${applicator}`.toLowerCase())) return base.slice(0, 120)
+  return `${base} – ${applicator}`.slice(0, 120)
+}
+
+/** The split itself (inside the caller's transaction); access, stage and input are checked by the caller. */
+async function splitCore(t: DB, o: Opportunity, areas: { id: number; qty: number; lines: { consumption: number; rate: number; packSize: number; productId: number; skuCheck: boolean }[] }[],
+  applicatorId: number, parts: Map<number, number>, userId: number, reason: string, m: Masters) {
+  const names = new Map((await t.select({ id: companies.id, name: companies.name }).from(companies)
+    .where(inArray(companies.id, [applicatorId, ...(o.applicatorId ? [o.applicatorId] : [])]))).map((c) => [c.id, c.name]))
+  const total = areasValueL(areas)
+  const moved = areasValueL(areas.filter((a) => parts.has(a.id)).map((a) => ({ ...a, qty: parts.get(a.id)! })))
+  const share = total > 0 ? moved / total : 0
+  const won = stageOf(m, o.salesStatusId) === 'won'
+  const part = (v: number | null) => (v == null ? null : Number((v * share).toFixed(4)))
+  const rest = (v: number | null) => (v == null ? null : Number((v - (part(v) ?? 0)).toFixed(4)))
+  const { id: _id, createdAt: _c, updatedAt: _u, ...copy } = o
+  const ownSuffix = o.applicatorId ? ` – ${names.get(o.applicatorId) ?? ''}` : null
+  const base = ownSuffix && o.name.toLowerCase().endsWith(ownSuffix.toLowerCase()) ? o.name.slice(0, -ownSuffix.length) : o.name
+  const newName = withApplicator(base, names.get(applicatorId) ?? '')
+  const [n] = await t.insert(opportunities).values({
+    ...copy, name: newName, applicatorId, splitFromId: o.id, balanceOfId: null, oihStatus: 'active', oihReason: '', statusChanged: won,
+    wonValueL: won ? part(o.wonValueL) : null, quotationValueL: part(o.quotationValueL),
+  }).returning({ id: opportunities.id })
+  const origName = o.applicatorId ? withApplicator(o.name, names.get(o.applicatorId) ?? '') : o.name
+  await t.update(opportunities).set({
+    name: origName, updatedAt: new Date(),
+    ...(won ? { wonValueL: rest(o.wonValueL) } : {}), quotationValueL: rest(o.quotationValueL),
+  }).where(eq(opportunities.id, o.id))
+  const comps = await t.select().from(opportunityCompetitors).where(eq(opportunityCompetitors.opportunityId, o.id))
+  if (comps.length) await t.insert(opportunityCompetitors).values(comps.map((c) => ({ opportunityId: n.id, competitorId: c.competitorId })))
+  for (const a of areas) {
+    const q = parts.get(a.id)
+    if (q == null) continue
+    if (q >= a.qty - 1e-9) { // the whole area moves, with its product lines
+      await t.update(applicationAreas).set({ opportunityId: n.id, applicatorId: null }).where(eq(applicationAreas.id, a.id))
+      continue
+    }
+    await t.update(applicationAreas).set({ qty: Number((a.qty - q).toFixed(6)) }).where(eq(applicationAreas.id, a.id))
+    const [src] = await t.select().from(applicationAreas).where(eq(applicationAreas.id, a.id))
+    const [row] = await t.insert(applicationAreas).values({ opportunityId: n.id, areaId: src.areaId, qty: q, unitId: src.unitId, sortOrder: src.sortOrder })
+      .returning({ id: applicationAreas.id })
+    if (a.lines.length) await t.insert(productLines).values(a.lines.map((l, j) => ({
+      applicationAreaId: row.id, productId: l.productId, consumption: l.consumption, rate: l.rate, packSize: l.packSize, skuCheck: l.skuCheck, sortOrder: j,
+    })))
+  }
+  const why = reason ? ` Why: ${reason}` : ''
+  await log(t, o.projectId, userId, `Split: ${fmtL(moved)} of ${fmtL(total)} given to ${names.get(applicatorId) ?? 'another applicator'} as “${newName}”.${why}`, o.id)
+  await log(t, o.projectId, userId, `Split from “${origName}”: ${fmtL(moved)}${won ? ` (won value ${fmtL(part(o.wonValueL) ?? 0)})` : ''}.${why}`, n.id)
+  await t.update(projects).set({ updatedAt: new Date() }).where(eq(projects.id, o.projectId))
+  return n.id
+}
+
+export async function splitOpportunity(db: DB, user: PublicUser, id: number, s: SplitInput) {
+  const o = await loadOpportunity(db, user, id)
+  const m = await masterMap(db)
+  const stage = stageOf(m, o.salesStatusId)
+  if (stage === 'lost' || stage === 'dropped') throw new ValidationError(`This opportunity is ${stage}; it can’t be split`)
+  const reason = String(s.reason ?? '').trim().slice(0, 1000)
+  if (stage === 'won' && !reason) throw new ValidationError('Give a reason for splitting a won opportunity')
+  await requireCompany(db, 'applicator', s.applicatorId, 'Applicator (PA)')
+  if (s.applicatorId === o.applicatorId) throw new ValidationError('Choose a different applicator from this opportunity’s own')
+  const { areas } = await getOpportunity(db, user, o.id)
+  const parts = new Map<number, number>()
+  for (const p of s.parts) {
+    if (!(p.qty > 0)) continue
+    const a = areas.find((x) => x.id === p.srcAreaId)
+    if (!a) throw new ValidationError('An application area is not on this opportunity')
+    if (p.qty > a.qty + 1e-9) throw new ValidationError(`${masterName(m, a.areaId)}: give at most ${a.qty} ${masterName(m, a.unitId)}`)
+    parts.set(a.id, Math.min(p.qty, a.qty))
+  }
+  if (!parts.size) throw new ValidationError('Give a quantity for at least one application area')
+  if (areas.every((a) => (parts.get(a.id) ?? 0) >= a.qty - 1e-9)) throw new ValidationError('Leave some scope on this opportunity (to give all of it to another applicator, change its applicator instead)')
+  const { projectName: _p, ownerId: _o, ownerName: _n, projectMustWin: _w, projectDropped: _d, ...row } = o
+  const newId = await db.transaction((tx) => splitCore(tx as unknown as DB, row as Opportunity, areas, s.applicatorId, parts, user.id, reason, m))
+  return { id: o.id, newId }
+}
+
+// ---------- copy ----------
+// A copy is a new open opportunity under the same project with the same scope (areas, products, consumptions, rates),
+// specification and competitors, for another applicator and / or distributor. Nothing closed (won details, SPAs, billing) is copied.
+export interface CopyInput { name: string; applicatorId?: number | null; distributorId?: number | null; expectedConv: string }
+
+export async function copyOpportunity(db: DB, user: PublicUser, id: number, c: CopyInput) {
+  const o = await loadOpportunity(db, user, id)
+  const m = await masterMap(db)
+  const name = String(c.name ?? '').trim().slice(0, 120)
+  if (!name) throw new ValidationError('Opportunity name is required')
+  if (!c.applicatorId && !c.distributorId) throw new ValidationError('Choose the applicator (PA) or the distributor (PBA) for the copy')
+  if (!(c.expectedConv && MONTH.test(c.expectedConv))) throw new ValidationError('Expected conversion month is required')
+  await requireCompany(db, 'applicator', c.applicatorId, 'Applicator (PA)')
+  await requireCompany(db, 'distributor', c.distributorId, 'Distributor (PBA)')
+  const status = [...m.values()].find((x) => x.kind === 'salesStatus' && x.tag === 'open' && x.locked) ?? [...m.values()].find((x) => x.kind === 'salesStatus' && x.tag === 'open')
+  if (!status) throw new ValidationError('The sales status master has no open status')
+  const { areas } = await getOpportunity(db, user, o.id)
+  const comps = await db.select().from(opportunityCompetitors).where(eq(opportunityCompetitors.opportunityId, o.id))
+  const newId = await db.transaction(async (tx) => {
+    const t = tx as unknown as DB
+    const [n] = await t.insert(opportunities).values({
+      projectId: o.projectId, name, salesStatusId: status.id, expectedConv: c.expectedConv, specStatusId: o.specStatusId,
+      applicatorId: c.applicatorId ?? null, distributorId: c.distributorId ?? null, specHandled: o.specHandled, noCompetitor: o.noCompetitor, remarks: o.remarks,
+    }).returning({ id: opportunities.id })
+    if (comps.length) await t.insert(opportunityCompetitors).values(comps.map((x) => ({ opportunityId: n.id, competitorId: x.competitorId })))
+    await writeAreas(t, n.id, areas.map((a) => ({ ...a, applicatorId: null })))
+    await log(t, o.projectId, user.id, `Copied from “${o.name}” (${fmtL(areasValueL(areas))})`, n.id)
+    await log(t, o.projectId, user.id, `Copied as “${name}”`, o.id)
+    await t.update(projects).set({ updatedAt: new Date() }).where(eq(projects.id, o.projectId))
+    return n.id
+  })
+  return { id: newId }
+}
+
+/**
+ * One-time (Dec 2026): areas that named their own applicator inside an opportunity become separate opportunities.
+ * Areas with no applicator, or the opportunity's own, stay. If none stay, the opportunity takes the first applicator instead.
+ */
+export async function separateAreaApplicators(db: DB) {
+  const m = await masterMap(db)
+  const flagged = await db.selectDistinct({ id: applicationAreas.opportunityId }).from(applicationAreas).where(isNotNull(applicationAreas.applicatorId))
+  for (const { id } of flagged) {
+    await db.transaction(async (tx) => {
+      const t = tx as unknown as DB
+      const [o] = await t.select().from(opportunities).where(eq(opportunities.id, id))
+      const [p] = await t.select({ ownerId: projects.ownerId }).from(projects).where(eq(projects.id, o.projectId))
+      const areas = await t.select().from(applicationAreas).where(eq(applicationAreas.opportunityId, id))
+      const own = (a: typeof areas[number]) => a.applicatorId == null || a.applicatorId === o.applicatorId
+      if (areas.every(own)) { await t.update(applicationAreas).set({ applicatorId: null }).where(eq(applicationAreas.opportunityId, id)); return }
+      let current = o
+      if (!areas.some(own)) { // nothing stays with the opportunity's applicator: it takes the first one
+        const first = areas[0].applicatorId!
+        await t.update(opportunities).set({ applicatorId: first }).where(eq(opportunities.id, id))
+        current = { ...o, applicatorId: first }
+      }
+      const lines = await t.select().from(productLines).where(inArray(productLines.applicationAreaId, areas.map((a) => a.id)))
+      const withLines = areas.map((a) => ({ ...a, lines: lines.filter((l) => l.applicationAreaId === a.id) }))
+      const others = [...new Set(areas.map((a) => a.applicatorId).filter((x): x is number => x != null && x !== current.applicatorId))]
+      for (const who of others) {
+        const [fresh] = await t.select().from(opportunities).where(eq(opportunities.id, id))
+        const live = (await t.select().from(applicationAreas).where(eq(applicationAreas.opportunityId, id))).map((a) => ({ ...a, lines: withLines.find((w) => w.id === a.id)?.lines ?? [] }))
+        const parts = new Map(live.filter((a) => a.applicatorId === who).map((a) => [a.id, a.qty]))
+        await splitCore(t, fresh, live, who, parts, p.ownerId, 'its areas had different applicators', m)
+      }
+      await t.update(applicationAreas).set({ applicatorId: null }).where(eq(applicationAreas.opportunityId, id))
+    })
+  }
+}
+
 /** Closed opportunities of one stage, for the Won and Lost orders lists. */
 export async function listClosedOpportunities(db: DB, user: PublicUser, stage: 'won' | 'lost' | 'dropped', f: { owner?: number; from?: string; to?: string } = {}) {
   const m = await masterMap(db)
@@ -803,11 +1035,11 @@ export async function listClosedOpportunities(db: DB, user: PublicUser, stage: '
 }
 
 // ---------- CSV export ----------
-/** One row per product line (projects without opportunities, and opportunities without lines, get one row each). */
+/** One row per product line (a project without opportunities gets one row; opportunities without products are left out). */
 export async function exportProjectsCsv(db: DB, user: PublicUser) {
   const m = await masterMap(db)
   const name = (id: number | null | undefined) => (id ? m.get(id)?.name ?? '' : '')
-  const list = await listProjects(db, user)
+  const list = await listProjects(db, user, { dropped: 'all' })
   const ids = list.map((p) => p.id)
   const [companyRows, opps, comps, areas, lines, productRows, pcs] = await Promise.all([
     db.select({ id: companies.id, name: companies.name }).from(companies),
@@ -838,16 +1070,16 @@ export async function exportProjectsCsv(db: DB, user: PublicUser) {
     for (const o of pOpps) {
       const yn = (v: boolean | null) => (v == null ? '' : v ? 'Yes' : 'No')
       const oBase = [...base, o.name, name(o.salesStatusId), stageOf(m, o.salesStatusId), o.expectedConv, yn(o.specHandled), name(o.specStatusId),
-        comps.filter((c) => c.opportunityId === o.id).map((c) => name(c.competitorId)).join('; '),
+        o.noCompetitor ? 'No competitor' : comps.filter((c) => c.opportunityId === o.id).map((c) => name(c.competitorId)).join('; '),
         company(o.applicatorId), company(o.distributorId), o.outcomeMonth, name(o.winReasonId ?? o.lostReasonId),
         o.wonValueL != null ? +o.wonValueL.toFixed(4) : '', o.durationMonths ?? '', o.execStart, yn(o.tripartite), yn(o.techService)]
+      // Only product lines are exported: an opportunity (or area) without products isn't in the file
       const oAreas = areas.filter((a) => a.opportunityId === o.id)
-      if (!oAreas.length) { out.push(oBase); continue }
       for (const a of oAreas) {
         const aLines = lines.filter((l) => l.applicationAreaId === a.id)
         // The applicator column shows who does this area (its own applicator, else the opportunity's).
         const aBase = [...oBase.slice(0, PA_COL), company(a.applicatorId ?? o.applicatorId), ...oBase.slice(PA_COL + 1), name(a.areaId), a.qty, name(a.unitId)]
-        if (!aLines.length) { out.push(aBase); continue }
+        if (!aLines.length) continue
         for (const l of aLines) {
           const prod = productRows.find((x) => x.id === l.productId)
           const fam = prod ? m.get(prod.familyId) : undefined
@@ -894,7 +1126,7 @@ type Cell = string | number
 export async function exportLogs(db: DB, user: PublicUser, f: ProjectFilters = {}) {
   const m = await masterMap(db)
   const name = (id: number | null | undefined) => (id ? m.get(id)?.name ?? '' : '')
-  const list = await listProjects(db, user, f)
+  const list = await listProjects(db, user, { ...f, dropped: f.dropped || 'all' }) // won & lost include dropped projects
   const ids = list.map((p) => p.id)
   const all = ids.length ? await db.select().from(opportunities).where(inArray(opportunities.projectId, ids)).orderBy(asc(opportunities.id)) : []
   const opps = all.filter((o) => stageOf(m, o.salesStatusId) !== 'dropped')
@@ -922,10 +1154,10 @@ export async function exportLogs(db: DB, user: PublicUser, f: ProjectFilters = {
   const baseCells = (p: (typeof list)[number], o: (typeof opps)[number], pa: string): Cell[] => {
     const account = company(p.accountId)
     return [
-      p.ownerRegion, p.ownerCluster, p.state || account?.state || '', p.city || account?.city || '', p.ownerName,
+      p.ownerRegion, p.ownerCluster, p.state || '', p.city || '', p.ownerName,
       account?.name ?? '', p.name, name(p.projectTypeId), p.costCr, p.categoryName, name(p.businessSegmentId), name(p.subSegmentId),
       consultant(p.id, architect), consultant(p.id, pmc), name(p.projectStatusId), name(o.specStatusId),
-      comps.filter((c) => c.opportunityId === o.id).map((c) => name(c.competitorId)).join('; '), name(o.salesStatusId),
+      o.noCompetitor ? 'No competitor' : comps.filter((c) => c.opportunityId === o.id).map((c) => name(c.competitorId)).join('; '), name(o.salesStatusId),
       company(p.epcId)?.name ?? '', pa, company(o.distributorId)?.name ?? '',
     ]
   }
@@ -945,7 +1177,7 @@ export async function exportLogs(db: DB, user: PublicUser, f: ProjectFilters = {
             cells: [name(m.get(prod?.familyId ?? 0)?.parentId), prod?.name ?? '', name(a.areaId), a.qty, name(a.unitId)] })
         }
       }
-      if (!items.length) items.push({ pa: company(o.applicatorId)?.name ?? '', value: 0, cells: ['', '', '', '', ''] })
+      if (!items.length) continue // an opportunity without products isn't in the log
 
       if (stage === 'open') {
         const [logMon, logYear] = splitMonth(monthKey(new Date(o.createdAt)))
@@ -959,12 +1191,12 @@ export async function exportLogs(db: DB, user: PublicUser, f: ProjectFilters = {
         }
       } else {
         const [mon, year] = splitMonth(o.outcomeMonth)
-        const against = o.againstUnknown ? 'Not known' : name(o.againstCompetitorId)
+        const against = o.noCompetitor ? 'No competitor' : o.againstUnknown ? 'Not known' : name(o.againstCompetitorId)
         const main = stage === 'won' ? name(o.winReasonId) : name(o.lostReasonId)
         items.forEach((it, i) => {
           wonLost.push([0, mon, year, ...projectCells(it.pa, ...(it.cells as [Cell, Cell, Cell, Cell, Cell])), it.value,
             i === 0 && o.quotationValueL != null ? o.quotationValueL : '', stage === 'won' ? 'WON' : 'LOST', o.ourPosition, against,
-            o.competitorPosition, main, name(o.reason2Id) || (main ? 'NA' : ''), name(o.reason3Id) || (main ? 'NA' : ''), [o.closeRemarks, o.remarks].filter(Boolean).join('\n')])
+            o.noCompetitor ? 'NA' : o.competitorPosition, main, name(o.reason2Id) || (main ? 'NA' : ''), name(o.reason3Id) || (main ? 'NA' : ''), [o.closeRemarks, o.remarks].filter(Boolean).join('\n')])
         })
       }
     }

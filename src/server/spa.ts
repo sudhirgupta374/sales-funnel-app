@@ -31,6 +31,7 @@ export interface SpaData {
   createdAt: string
   createdBy: string
   opportunity: string
+  projectName?: string // for the file name (older revisions: taken from header.project)
   header: {
     customerSegment: string; region: string; state: string; project: string; contractor: string; orc: string
     otherProducts: string; validFrom: string; validTill: string; customer: string; customerCode: string; paymentTerms: string
@@ -80,20 +81,36 @@ async function spaLines(db: DB, opportunityId: number) {
 }
 
 /** Starting values for the SPA form: the last revision's answers, or sensible defaults. */
+/** YYYY-MM-DD plus n months (the 31st becomes the month's last day). */
+export function plusMonths(day: string, n: number) {
+  const [y, mo, d] = day.split('-').map(Number)
+  const last = new Date(Date.UTC(y, mo - 1 + n + 1, 0)).getUTCDate()
+  return new Date(Date.UTC(y, mo - 1 + n, Math.min(d, last))).toISOString().slice(0, 10)
+}
+
+/** "SPA-2 - Project - Opportunity - Bill-to party - DDMMYY.xlsx" */
+export function spaFileName(d: SpaData) {
+  const clean = (v: string) => v.replace(/[\\/:*?"<>|\r\n]+/g, ' ').replace(/\s+/g, ' ').trim()
+  const day = new Date(d.createdAt).toLocaleDateString('en-GB', { timeZone: 'Asia/Kolkata', day: '2-digit', month: '2-digit', year: '2-digit' }).replace(/\//g, '')
+  const project = d.projectName ?? d.header.project.split(',')[0]
+  return `${[`SPA-${d.revision}`, project, d.opportunity, d.header.customer, day].map(clean).filter(Boolean).join(' - ')}.xlsx`
+}
+
 export async function spaDraft(db: DB, user: PublicUser, opportunityId: number) {
   const o = await loadOpportunity(db, user, opportunityId)
   const [last] = await db.select().from(spas).where(eq(spas.opportunityId, o.id)).orderBy(desc(spas.revision)).limit(1)
   const lines = await spaLines(db, o.id)
-  if (last) return { input: (last.data as SpaData).input, lines }
+  const today = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' })
+  // A new revision starts from the last one's answers, valid from today for 3 months
+  if (last) return { input: { ...(last.data as SpaData).input, validFrom: today, validTill: plusMonths(today, 3) }, lines }
   const defaults = await db.select().from(masterItems).where(inArray(masterItems.kind, ['customerSegment', 'taxTerm']))
     .orderBy(asc(masterItems.sortOrder))
-  const today = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' })
   const customerId = o.applicatorId ?? (await db.select({ id: projects.accountId }).from(projects).where(eq(projects.id, o.projectId)))[0]?.id ?? null
   const customer = customerId ? (await db.select().from(companies).where(eq(companies.id, customerId)))[0] : undefined
   const input: SpaInput = {
     customerSegmentId: defaults.find((d) => d.kind === 'customerSegment' && d.active)?.id ?? null,
-    customerId: customer?.id ?? null, customerCode: customer?.sapCustomerCode ?? '', orc: 'NA', paymentTermId: null,
-    validFrom: today, validTill: '', otherProducts: '', remarks: '',
+    customerId: customer?.id ?? null, customerCode: customer?.sapCustomerCode ?? '', orc: 'NA', paymentTermId: customer?.paymentTermId ?? null,
+    validFrom: today, validTill: plusMonths(today, 3), otherProducts: '', remarks: '',
     taxTermId: (defaults.find((d) => d.kind === 'taxTerm' && d.flag && d.active) ?? defaults.find((d) => d.kind === 'taxTerm' && d.active))?.id ?? null,
     competitors: [],
   }
@@ -121,8 +138,6 @@ export async function createSpa(db: DB, user: PublicUser, opportunityId: number,
   if (input.customerId && (!customer || !['account', 'partner'].includes(customer.kind))) throw new ValidationError('The customer must be an account or a channel partner')
   if (!customer) throw new ValidationError('Choose the customer the SPA is for')
   const contractor = (await companyName(project.epcId))?.name ?? ''
-  const account = project.accountId ? (await db.select({ state: companies.state, city: companies.city }).from(companies).where(eq(companies.id, project.accountId)))[0] : undefined
-  const state = project.state || account?.state || ''
   const competitorNames = await db.select({ id: masterItems.id, name: masterItems.name }).from(masterItems).where(eq(masterItems.kind, 'competitor'))
   const competitors = (input.competitors ?? []).filter((c) => c.competitorId || c.product).slice(0, 20).map((c) => ({
     competitor: competitorNames.find((x) => x.id === c.competitorId)?.name ?? '', product: String(c.product ?? '').slice(0, 200),
@@ -132,11 +147,12 @@ export async function createSpa(db: DB, user: PublicUser, opportunityId: number,
   const total = +lines.reduce((s, l) => s + l.billing, 0).toFixed(2)
   const [{ max }] = await db.select({ max: sql<number>`coalesce(max(${spas.revision}), 0)::int` }).from(spas).where(eq(spas.opportunityId, o.id))
   const data: SpaData = {
-    revision: max + 1, createdAt: new Date().toISOString(), createdBy: user.name, opportunity: o.name,
+    revision: max + 1, createdAt: new Date().toISOString(), createdBy: user.name, opportunity: o.name, projectName: project.name,
     header: {
       customerSegment: await masterName(db, 'customerSegment', input.customerSegmentId, 'Customer segment', true),
-      region: owner?.region ?? '', state: [state, owner?.cluster ? `(${owner.cluster})` : ''].filter(Boolean).join(' '),
-      project: [project.name, project.location, project.city || account?.city].filter(Boolean).join(', '), contractor: contractor || 'NA',
+      // Region and MYKA state: of whoever makes the SPA (Team & settings)
+      region: user.region ?? '', state: [user.state, user.cluster ? `(${user.cluster})` : ''].filter(Boolean).join(' '),
+      project: [project.name, project.location, project.city].filter(Boolean).join(', '), contractor: contractor || 'NA',
       orc: input.orc || 'NA', otherProducts: input.otherProducts || 'NA', validFrom: input.validFrom, validTill: input.validTill,
       customer: customer.name, customerCode: input.customerCode, paymentTerms: await masterName(db, 'paymentTerm', input.paymentTermId, 'Payment terms', true),
       taxTerm: await masterName(db, 'taxTerm', input.taxTermId, 'Tax / freight term', true), remarks: input.remarks,

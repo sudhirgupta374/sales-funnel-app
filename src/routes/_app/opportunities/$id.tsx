@@ -5,11 +5,13 @@ import { AreasEditor } from '../../../components/AreasEditor.tsx'
 import { OpportunityForm, StatusForm } from '../../../components/OpportunityForm.tsx'
 import { PageHead } from '../../../components/PageHead.tsx'
 import { SpaDialog } from '../../../components/SpaDialog.tsx'
+import { CopyDialog } from '../../../components/CopyDialog.tsx'
+import { DeleteDialog } from '../../../components/DeleteDialog.tsx'
 import { Badge, Drawer, Loading, Modal, ProbBadge, fmtL, fmtMonth, fmtNum, useFeedback } from '../../../components/ui.tsx'
 import { deleteOpportunityFn, getOpportunityFn, listCompanyOptionsFn } from '../../../lib/api.ts'
 import { STAGE_LABEL } from '../../../lib/masters.ts'
 import { parseIdParam, stringifyIdParam } from '../../../lib/schemas.ts'
-import { masterName, useIsManager, useMeta } from '../../../lib/session.ts'
+import { masterName, useIsAdmin, useIsManager, useMeta } from '../../../lib/session.ts'
 
 export const Route = createFileRoute('/_app/opportunities/$id')({
   ssr: true,
@@ -32,31 +34,26 @@ function OpportunityPage() {
   const router = useRouter()
   const navigate = useNavigate()
   const { toast, confirm } = useFeedback()
-  const [dialog, setDialog] = useState<'edit' | 'status' | 'spa' | null>(null)
+  const [dialog, setDialog] = useState<'edit' | 'status' | 'spa' | 'copy' | 'delete' | null>(null)
+  const admin = useIsAdmin()
   const [details, setDetails] = useState(false)
   const [activity, setActivity] = useState(false)
   const refresh = () => router.invalidate()
   const backToProject = () => navigate({ to: '/projects/$id', params: { id: o.projectId } })
   const closed = o.stage !== 'open'
-  const canDelete = !closed || manager
   const canEdit = !closed || manager
 
-  const remove = async () => {
-    if (!(await confirm(`Delete the opportunity “${o.name}” and its application areas?`))) return
-    try {
-      await deleteOpportunityFn({ data: { id: o.id } })
-      toast('Opportunity deleted')
-      backToProject()
-    } catch (e) { toast((e as Error).message, 'error') }
+  const remove = async (confirmName?: string) => {
+    await deleteOpportunityFn({ data: { id: o.id, confirmName } })
+    toast('Opportunity deleted')
+    backToProject()
   }
 
-  const competitors = o.competitorIds.map((id) => masterName(meta, id)).filter(Boolean).join(', ')
+  const competitors = o.noCompetitor ? 'No competitor' : o.competitorIds.map((id) => masterName(meta, id)).filter(Boolean).join(', ')
   const yn = (v: boolean | null) => (v == null ? '' : v ? 'Yes' : 'No')
   const facts: [string, React.ReactNode][] = [
     ['Handled by specifications', yn(o.specHandled)],
-    ['PA / Applicator (default)', o.applicatorName],
-    ...(o.applicatorSplit.some((x) => x.id && x.name !== o.applicatorName) ? [['Applicators by value',
-      o.applicatorSplit.filter((x) => x.id).map((x) => `${x.name} ${fmtL(x.valueL)}`).join(' · ')] as [string, React.ReactNode]] : []),
+    ['PA / Applicator', o.applicatorName],
     ['PBA / Distributor', o.distributorName],
     ['Make list / competitors', competitors], ['Owner', o.ownerName],
     ['Quotation value', o.quotationValueL != null ? fmtL(o.quotationValueL) : ''],
@@ -64,8 +61,8 @@ function OpportunityPage() {
     ...(o.stage === 'won' || o.stage === 'lost' ? ([
       ['Other reasons', [masterName(meta, o.reason2Id), masterName(meta, o.reason3Id)].filter(Boolean).join(' · ')],
       ['MYK position', o.ourPosition],
-      [o.stage === 'won' ? 'Won against' : 'Lost against', o.againstUnknown ? 'Not known' : masterName(meta, o.againstCompetitorId)],
-      ['Competitor position', o.competitorPosition],
+      [o.stage === 'won' ? 'Won against' : 'Lost against', o.noCompetitor ? 'No competitor' : o.againstUnknown ? 'Not known' : masterName(meta, o.againstCompetitorId)],
+      ['Competitor position', o.noCompetitor ? 'NA' : o.competitorPosition],
     ] as [string, React.ReactNode][]) : []),
     ...(closed && o.closeRemarks ? [[`${STAGE_LABEL[o.stage]} remark`, o.closeRemarks] as [string, React.ReactNode]] : []),
     ...(o.stage === 'won' ? ([
@@ -73,7 +70,9 @@ function OpportunityPage() {
       ['Duration', o.durationMonths != null ? `${fmtNum(o.durationMonths)} months` : ''], ['Execution start', fmtMonth(o.execStart)],
       ['Tripartite warranty', yn(o.tripartite)], ['Technical service', yn(o.techService)],
     ] as [string, React.ReactNode][]) : []),
-    ...(o.balanceOfId ? [['Split from', <Link key="src" to="/opportunities/$id" params={{ id: o.balanceOfId }}>the opportunity it was the balance of</Link>] as [string, React.ReactNode]] : []),
+    ...(o.splitFromId ? [['Split from', <Link key="sf" to="/opportunities/$id" params={{ id: o.splitFromId }}>{o.splitFromName ?? 'the original opportunity'}</Link>] as [string, React.ReactNode]] : []),
+    ...(o.splitInto.length ? [['Split into', <span key="si">{o.splitInto.map((x, i) => <span key={x.id}>{i ? ' · ' : ''}<Link to="/opportunities/$id" params={{ id: x.id }}>{x.name}</Link></span>)}</span>] as [string, React.ReactNode]] : []),
+    ...(o.balanceOfId ? [['Balance of', <Link key="src" to="/opportunities/$id" params={{ id: o.balanceOfId }}>the opportunity it was the balance of</Link>] as [string, React.ReactNode]] : []),
   ]
 
   return (
@@ -83,7 +82,8 @@ function OpportunityPage() {
         { label: o.projectName, to: '/projects/$id', params: { id: o.projectId } },
         { label: o.name },
       ]}>
-        {canDelete ? <button type="button" className="danger" onClick={remove}>Delete</button> : null}
+        {o.canDelete || admin ? <button type="button" className="danger" onClick={() => setDialog('delete')}
+          title={o.canDelete ? undefined : 'Its status has changed: normally it can only be dropped'}>Delete</button> : null}
       </PageHead>
 
       <div className="card summary">
@@ -105,6 +105,7 @@ function OpportunityPage() {
           <button type="button" onClick={() => setActivity(true)}>Activity <span className="count">{o.activity.length}</span></button>
           {canEdit ? <button type="button" onClick={() => setDialog('edit')}>Edit details</button> : null}
           <button type="button" onClick={() => setDialog('spa')} title="Special Price Approval sheet for rate approval">SPA</button>
+          <button type="button" onClick={() => setDialog('copy')} title="A new open opportunity with the same scope, for another applicator or distributor">Copy…</button>
           {o.stage === 'won' ? <Link className="btn" to="/oih/$id" params={{ id: o.id }}>Order in hand</Link> : null}
         </div>
         {details ? (
@@ -135,6 +136,16 @@ function OpportunityPage() {
 
       <NoteButton projectId={o.projectId} opportunityId={o.id} about={`the opportunity “${o.name}”`} onAdded={refresh} />
 
+      {dialog === 'delete' ? <DeleteDialog what="opportunity" name={o.name} locked={!o.canDelete} onDelete={remove} onClose={() => setDialog(null)}
+        gone={['its application areas and products', 'its SPAs', ...(o.stage === 'won' ? ['its Order in hand billing and projections'] : []), 'its notes (the project’s activity log keeps a “deleted” line)']} /> : null}
+      {dialog === 'copy' ? (
+        <Suspense fallback={<Modal title="Loading…" onClose={() => setDialog(null)}><Loading /></Modal>}>
+          <Await promise={companies}>
+            {(list) => <CopyDialog opportunity={o} companies={list} onClose={() => setDialog(null)}
+              onDone={(id) => { setDialog(null); navigate({ to: '/opportunities/$id', params: { id } }) }} />}
+          </Await>
+        </Suspense>
+      ) : null}
       {dialog === 'spa' ? <SpaDialog opportunityId={o.id} onClose={() => setDialog(null)} /> : null}
       {dialog === 'status' ? (
         <Modal title={`Change status · ${o.name}`} onClose={() => setDialog(null)} small>

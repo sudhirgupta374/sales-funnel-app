@@ -5,30 +5,59 @@ import { StateCityFields } from './StateCity.tsx'
 import { ErrorBox, Field, Modal, SearchSelect, useFeedback, useSubmit, type FieldProps } from './ui.tsx'
 import { createCompanyFn, listCompanyOptionsFn, similarCompaniesFn } from '../lib/api.ts'
 import { ACCOUNT_LISTS, COMPANY_KINDS, isEpcType, type CompanyKind } from '../lib/masters.ts'
-import { mastersOf, useMeta } from '../lib/session.ts'
+import { masterOptions, mastersOf, useMeta } from '../lib/session.ts'
+import type { Meta } from '../server/services.ts'
 
 export type CompanyOption = {
-  id: number; kind: string; name: string; active: boolean; sapCustomerCode?: string
+  id: number; kind: string; name: string; active: boolean; sapCustomerCode?: string; paymentTermId?: number | null
   accountType?: string; isApplicator?: boolean; isDistributor?: boolean; roleIds?: number[]
 }
 
-export function companyFields(kind: CompanyKind): FieldProps[] {
-  // State and city are separate dropdowns (StateCityFields), shown after the name
-  const base: FieldProps[] = [{ name: 'name', label: 'Name', required: true }]
-  const account: FieldProps[] = kind === 'account' ? [
+/**
+ * The fields of each directory. Accounts: name, type, coverage, sector, SAP code, payment terms.
+ * Channel partners: name, SAP code, PA / PBA, payment terms. Consultants: name (state / city and roles added by the dialogs), remarks.
+ */
+export function companyFields(kind: CompanyKind, meta: Meta, paymentTermId?: number | null): FieldProps[] {
+  const name: FieldProps = { name: 'name', label: 'Name', required: true }
+  const code: FieldProps = { name: 'sapCustomerCode', label: 'SAP customer code' }
+  const terms: FieldProps = { name: 'paymentTermId', label: 'Payment terms', type: 'select', options: masterOptions(meta, 'paymentTerm', paymentTermId),
+    hint: 'Filled in on SPAs billed to them' }
+  if (kind === 'account') return [
+    name,
     { name: 'accountType', label: 'Account type', type: 'select', options: ACCOUNT_LISTS.accountTypes, hint: 'EPC and Contractor accounts can be picked as a project’s EPC / civil contractor' },
     { name: 'coverage', label: 'Coverage', type: 'select', options: ACCOUNT_LISTS.coverage },
     { name: 'focusedSector', label: 'Focused sector', type: 'select', options: ACCOUNT_LISTS.focusedSectors },
-    { name: 'annualTurnoverCr', label: 'Annual turnover (₹ Cr)', type: 'number' },
-    { name: 'hoLocation', label: 'Head office location' },
-    { name: 'roLocation', label: 'Regional office location' },
-  ] : []
-  const code: FieldProps[] = kind !== 'consultant' ? [{ name: 'sapCustomerCode', label: 'SAP customer code' }] : []
-  const partner: FieldProps[] = kind === 'partner' ? [
+    code, terms,
+  ]
+  if (kind === 'partner') return [
+    name, code,
     { name: 'isApplicator', label: 'Applicator (PA)', type: 'checkbox' },
     { name: 'isDistributor', label: 'Distributor (PBA)', type: 'checkbox' },
-  ] : []
-  return [...base, ...code, ...account, ...partner, { name: 'remarks', label: 'Remarks', type: 'textarea', wide: true }]
+    terms,
+  ]
+  return [name, { name: 'remarks', label: 'Remarks', type: 'textarea', wide: true }]
+}
+
+/** Optional key contacts typed in while creating an account or channel partner. */
+export type NewContact = { name: string; phone: string; email: string }
+const blankContact = (): NewContact => ({ name: '', phone: '', email: '' })
+
+function ContactRows({ rows, onChange }: { rows: NewContact[]; onChange: (rows: NewContact[]) => void }) {
+  const set = (i: number, k: keyof NewContact, v: string) => onChange(rows.map((r, j) => (j === i ? { ...r, [k]: v } : r)))
+  return (
+    <div className="field wide new-contacts">
+      <label>Key contacts (optional)</label>
+      {rows.map((r, i) => (
+        <div className="contact-row" key={i}>
+          <input aria-label="Contact name" placeholder="Name" value={r.name} onChange={(e) => set(i, 'name', e.target.value)} />
+          <input aria-label="Phone number" placeholder="Phone number" type="tel" value={r.phone} onChange={(e) => set(i, 'phone', e.target.value)} />
+          <input aria-label="Email ID" placeholder="Email ID" type="email" value={r.email} onChange={(e) => set(i, 'email', e.target.value)} />
+          <button type="button" className="link" aria-label="Remove contact" onClick={() => onChange(rows.length > 1 ? rows.filter((_, j) => j !== i) : [blankContact()])}>✕</button>
+        </div>
+      ))}
+      <button type="button" className="link" onClick={() => onChange([...rows, blankContact()])}>+ Add contact</button>
+    </div>
+  )
 }
 
 /** Consultant roles as tick chips (posted as a comma-separated `roleIds`). */
@@ -91,22 +120,26 @@ export function CompanyCreateDialog({ kind, initialName = '', preset = {}, onClo
 }) {
   const { toast } = useFeedback()
   const [name, setName] = useState(initialName)
+  const meta = useMeta()
   const [roleIds, setRoleIds] = useState<number[]>(preset.roleIds ?? [])
+  const [people, setPeople] = useState<NewContact[]>([blankContact()])
   const matches = useSimilar((n) => similarCompaniesFn({ data: { kind, name: n } }), name)
   const { busy, error, onSubmit } = useSubmit(async (data) => {
-    const c = await createCompanyFn({ data: { kind, input: data, allowDuplicate: matches.length > 0 } })
+    const input = kind === 'consultant' ? data : { ...data, contacts: people.filter((p) => p.name.trim() || p.phone.trim() || p.email.trim()) }
+    const c = await createCompanyFn({ data: { kind, input, allowDuplicate: matches.length > 0 } })
     toast(`${COMPANY_KINDS[kind].one[0].toUpperCase()}${COMPANY_KINDS[kind].one.slice(1)} added`)
-    onCreated({ id: c.id, kind: c.kind, name: c.name, active: c.active, accountType: c.accountType, isApplicator: c.isApplicator, isDistributor: c.isDistributor, roleIds: c.roleIds })
+    onCreated({ id: c.id, kind: c.kind, name: c.name, active: c.active, accountType: c.accountType, isApplicator: c.isApplicator, isDistributor: c.isDistributor,
+      roleIds: c.roleIds, sapCustomerCode: c.sapCustomerCode, paymentTermId: c.paymentTermId })
     onClose()
   })
   return (
     <Modal title={`New ${COMPANY_KINDS[kind].one}`} onClose={onClose}>
       <form onSubmit={onSubmit}>
         <div className="form-grid">
-          {companyFields(kind).map((f) => f.name === 'name'
-            ? <Fragment key="name"><Field {...f} value={name} onChange={setName} /><StateCityFields isNew /></Fragment>
+          {companyFields(kind, meta).map((f) => f.name === 'name'
+            ? <Fragment key="name"><Field {...f} value={name} onChange={setName} />{kind === 'consultant' ? <StateCityFields isNew /> : null}</Fragment>
             : <Field key={f.name} {...f} defaultValue={(preset as Record<string, unknown>)[f.name] as string | boolean | undefined} />)}
-          {kind === 'consultant' ? <RolePicker value={roleIds} onChange={setRoleIds} /> : null}
+          {kind === 'consultant' ? <RolePicker value={roleIds} onChange={setRoleIds} /> : <ContactRows rows={people} onChange={setPeople} />}
         </div>
         <SimilarWarning matches={matches} what={COMPANY_KINDS[kind].label.toLowerCase()} />
         <ErrorBox error={error} />

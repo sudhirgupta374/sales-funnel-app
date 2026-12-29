@@ -4,6 +4,7 @@ import ExcelJS from 'exceljs'
 import { getDb } from './db.ts'
 import { optionalUser } from './session.ts'
 import { exportLogs, getSpa, spaXlsx, type ProjectFilters } from './services.ts'
+import { buildDashboard, type DashboardTable } from './dashboard.ts'
 
 const WIDTHS: Record<string, number> = {
   SN: 6, 'LOG MONTH': 9, 'LOG YEAR': 9, REGION: 10, CLUSTER: 12, STATE: 14, CITY: 14, 'SALES PERSON': 20, 'CLIENT / ACCOUNT NAME': 28,
@@ -44,9 +45,81 @@ function addSheet(wb: ExcelJS.Workbook, { title, header, rows }: Sheet) {
   }
 }
 
-export async function logXlsx(sheets: Sheet[]) {
+/**
+ * The Dashboard sheet: three tables (funnel, order book, loss analysis), each with a title, column groups of NOS and
+ * VALUE, one row per territory and a total; a yellow band between the tables, as in the team's own summary.
+ */
+function addDashboard(wb: ExcelJS.Workbook, tables: DashboardTable[]) {
+  const ws = wb.addWorksheet('Dashboard', { views: [{ showGridLines: false }] })
+  const width = 3 + Math.max(...tables.map((t) => t.groups.length)) * 2
+  ws.columns = Array.from({ length: width }, (_, i) => ({ width: i === 0 ? 12 : i === 1 ? 22 : i === 2 ? 24 : 9 }))
+  const thin = { style: 'thin' as const, color: { argb: 'FF9AA5B1' } }
+  const box = { top: thin, left: thin, bottom: thin, right: thin }
+  const fill = (argb: string) => ({ type: 'pattern' as const, pattern: 'solid' as const, fgColor: { argb } })
+  const GREEN = 'FF8BC34A', BLUE = 'FFDDEBF7', PEACH = 'FFFCE4D6', YELLOW = 'FFFFFF00', GREY = 'FFF2F2F2'
+  let r = 1
+  for (const [ti, t] of tables.entries()) {
+    const last = 3 + t.groups.length * 2
+    // title + group headings
+    ws.mergeCells(r, 1, r, 3)
+    const title = ws.getCell(r, 1)
+    title.value = t.title
+    title.font = { bold: true }
+    title.alignment = { horizontal: 'center', vertical: 'middle' }
+    title.fill = fill(GREEN)
+    for (const [g, name] of t.groups.entries()) {
+      const c = 4 + g * 2
+      ws.mergeCells(r, c, r, c + 1)
+      const cell = ws.getCell(r, c)
+      cell.value = name
+      cell.font = { bold: true }
+      cell.alignment = { horizontal: 'center', vertical: 'middle', wrapText: true }
+      cell.fill = fill(g % 2 ? PEACH : 'FFFFFFFF')
+    }
+    ws.getRow(r).height = 22
+    r++
+    for (const [c, h] of ['CLUSTER', 'TERRITORY', 'SALES PERSON'].entries()) ws.getCell(r, c + 1).value = h
+    t.groups.forEach((_, g) => { ws.getCell(r, 4 + g * 2).value = 'NOS'; ws.getCell(r, 5 + g * 2).value = 'VALUE' })
+    for (let c = 1; c <= last; c++) {
+      const cell = ws.getCell(r, c)
+      cell.font = { bold: true }
+      cell.alignment = { horizontal: 'center' }
+      cell.fill = fill(c <= 3 ? BLUE : Math.floor((c - 4) / 2) % 2 ? PEACH : 'FFFFFFFF')
+    }
+    r++
+    const write = (label: [string, string, string], cells: { n: number; v: number }[], bold = false) => {
+      label.forEach((v, c) => { ws.getCell(r, c + 1).value = v })
+      cells.forEach((x, g) => {
+        ws.getCell(r, 4 + g * 2).value = x.n
+        const v = ws.getCell(r, 5 + g * 2)
+        v.value = +x.v.toFixed(2)
+        v.numFmt = '#,##0'
+      })
+      for (let c = 1; c <= last; c++) {
+        const cell = ws.getCell(r, c)
+        if (bold) cell.font = { bold: true }
+        if (c > 3) cell.alignment = { horizontal: 'center' }
+        cell.fill = fill(bold ? GREY : c <= 3 ? BLUE : Math.floor((c - 4) / 2) % 2 ? PEACH : 'FFFFFFFF')
+      }
+      r++
+    }
+    for (const row of t.rows) write([row.cluster, row.territory, row.people], row.cells)
+    write(['', '', 'TOTAL'], t.total, true)
+    // borders around the table
+    const top = r - t.rows.length - 3
+    for (let y = top; y < r; y++) for (let c = 1; c <= last; c++) ws.getCell(y, c).border = box
+    if (ti < tables.length - 1) { // yellow band
+      for (let c = 1; c <= width; c++) ws.getCell(r, c).fill = fill(YELLOW)
+      ws.getRow(r).height = 12
+      r++
+    }
+  }
+}
+
+export async function logXlsx(sheets: Sheet[], dashboard?: DashboardTable[]) {
   const wb = new ExcelJS.Workbook()
   wb.creator = 'Sales Funnel'
+  if (dashboard) addDashboard(wb, dashboard)
   for (const sh of sheets) addSheet(wb, sh)
   return Buffer.from(await wb.xlsx.writeBuffer())
 }
@@ -54,12 +127,14 @@ export async function logXlsx(sheets: Sheet[]) {
 /** One-sheet version (open opportunities). */
 export const openLogXlsx = (header: string[], rows: (string | number)[][]) => logXlsx([{ title: 'Open opportunities', header, rows }])
 
-/** The sales log (sheet 1: open opportunities, sheet 2: won & lost) for the signed-in user, or null without a session. */
+/** The sales log (Dashboard, then open opportunities, won & lost, and OIH) for the signed-in user, or null without a session. */
 export async function openLogForRequest(filters: ProjectFilters) {
   const user = await optionalUser()
   if (!user) return null
-  const { open, wonLost, oih } = await exportLogs(getDb(), user, filters)
-  return logXlsx([{ title: 'Open opportunities', ...open }, { title: 'Won & lost', ...wonLost }, { title: 'OIH', ...oih }])
+  const db = getDb()
+  const { open, wonLost, oih } = await exportLogs(db, user, filters)
+  const dashboard = await buildDashboard(db, user, filters)
+  return logXlsx([{ title: 'Open opportunities', ...open }, { title: 'Won & lost', ...wonLost }, { title: 'OIH', ...oih }], dashboard)
 }
 
 /** One SPA revision as Excel, for the signed-in user (null: not signed in; undefined: not found / not theirs). */

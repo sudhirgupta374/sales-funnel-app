@@ -7,7 +7,9 @@ export const MenuContext = createContext<() => void>(() => {})
 /** One step of the breadcrumb trail. Every step but the last links back up. */
 export type Crumb = { label: string; to?: string; params?: Record<string, unknown> }
 
-export function PageHead({ title, crumbs, children }: { title: ReactNode; crumbs?: Crumb[]; children?: ReactNode }) {
+export function PageHead({ title, crumbs, children, info }: { title: ReactNode; crumbs?: Crumb[]; children?: ReactNode
+  /** a short explanation, shown as an ⓘ tooltip next to the title (keeps the space for the list) */
+  info?: string }) {
   const toggle = useContext(MenuContext)
   return (
     <>
@@ -27,6 +29,7 @@ export function PageHead({ title, crumbs, children }: { title: ReactNode; crumbs
         <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
           <button type="button" className="menu-btn" onClick={toggle} aria-label="Menu">☰</button>
           <h1>{title}</h1>
+          {info ? <span className="info-tip" title={info} aria-label={info} tabIndex={0}>ⓘ</span> : null}
         </div>
         <div className="actions">{children}</div>
       </div>

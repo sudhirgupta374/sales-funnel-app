@@ -3,19 +3,15 @@
 // Saved areas show read-only; "Edit" unlocks them so nobody changes them by accident. All areas are saved together.
 // <AreasGrid> (the editable grid) is also used for the awarded quantities when an opportunity is won.
 import { useMemo, useState } from 'react'
-import { isApplicatorPartner, useCompanyOptions } from './Companies.tsx'
-import { ErrorBox, SearchSelect, fmtNum, useFeedback, type SelectOption } from './ui.tsx'
+import { SplitDialog } from './SplitDialog.tsx'
+import { ErrorBox, Modal, SearchSelect, fmtNum, useFeedback, type SelectOption } from './ui.tsx'
 import { saveAreasFn } from '../lib/api.ts'
 import { linePacks, lineQty, lineValueL } from '../lib/masters.ts'
 import { masterById, masterName, masterOptions, mastersOf, packLabel, useMeta, useProductLabel } from '../lib/session.ts'
 import type { OpportunityDetail } from '../server/services.ts'
 
 export type Line = { key: number; productId: string; consumption: string; rate: string; packSize: number; srcLineId?: number }
-export type Area = {
-  key: number; areaId: string; qty: string; unitId: string; applicatorId: string; lines: Line[]; srcAreaId?: number
-  /** set on a row made with "Split": the row it was split from (so the split can be undone) */
-  splitOf?: number
-}
+export type Area = { key: number; areaId: string; qty: string; unitId: string; lines: Line[]; srcAreaId?: number }
 
 let nextKey = 1
 const blankLine = (): Line => ({ key: nextKey++, productId: '', consumption: '', rate: '', packSize: 1 })
@@ -24,7 +20,7 @@ export const num = (s: string) => (s.trim() === '' ? NaN : Number(s))
 /** Editable rows from saved areas; each row remembers which saved area / line it came from. */
 export function fromDetail(o: OpportunityDetail): Area[] {
   return o.areas.map((a) => ({
-    key: nextKey++, areaId: String(a.areaId), qty: String(a.qty), unitId: String(a.unitId), applicatorId: a.applicatorId ? String(a.applicatorId) : '', srcAreaId: a.id,
+    key: nextKey++, areaId: String(a.areaId), qty: String(a.qty), unitId: String(a.unitId), srcAreaId: a.id,
     lines: a.lines.map((l) => ({ key: nextKey++, productId: String(l.productId), consumption: String(l.consumption), rate: String(l.rate), packSize: l.packSize, srcLineId: l.id })),
   }))
 }
@@ -32,7 +28,7 @@ export function fromDetail(o: OpportunityDetail): Area[] {
 /** What the server expects (blank rate = the product's master rate). */
 export function toPayload(areas: Area[]) {
   return areas.map((a) => ({
-    areaId: Number(a.areaId), qty: num(a.qty), unitId: Number(a.unitId), applicatorId: a.applicatorId ? Number(a.applicatorId) : null, srcAreaId: a.srcAreaId ?? null,
+    areaId: Number(a.areaId), qty: num(a.qty), unitId: Number(a.unitId), srcAreaId: a.srcAreaId ?? null,
     lines: a.lines.filter((l) => l.productId).map((l) => ({
       productId: Number(l.productId), consumption: num(l.consumption), rate: l.rate.trim() === '' ? null : num(l.rate), srcLineId: l.srcLineId ?? null,
     })),
@@ -46,13 +42,10 @@ const lineValue = (a: Area, l: Line) => {
 export const gridValue = (areas: Area[]) => areas.reduce((s, a) => s + a.lines.reduce((x, l) => x + lineValue(a, l), 0), 0)
 
 /** The editable grid of areas and product lines. */
-export function AreasGrid({ areas, onChange, totalLabel = 'Opportunity value', defaultApplicator }: {
+export function AreasGrid({ areas, onChange, totalLabel = 'Opportunity value' }: {
   areas: Area[]; onChange: (fn: (list: Area[]) => Area[]) => void; totalLabel?: string
-  /** the opportunity's applicator, used by areas that don't name their own */
-  defaultApplicator?: string
 }) {
   const meta = useMeta()
-  const applicators = useCompanyOptions('partner', areas.map((a) => Number(a.applicatorId) || null), isApplicatorPartner)
   const products = meta.products
   const productById = useMemo(() => new Map(products.map((p) => [String(p.id), p])), [products])
   const productLabel = useProductLabel()
@@ -73,34 +66,12 @@ export function AreasGrid({ areas, onChange, totalLabel = 'Opportunity value', d
   }
   const setLine = (areaKey: number, lineKey: number, patch: Partial<Line>) =>
     onChange((list) => list.map((a) => (a.key !== areaKey ? a : { ...a, lines: a.lines.map((l) => (l.key === lineKey ? { ...l, ...patch } : l)) })))
-  const addArea = () => onChange((list) => [...list, { key: nextKey++, areaId: '', qty: '', unitId: fallbackUnit, applicatorId: '', lines: [blankLine()] }])
+  const addArea = () => onChange((list) => [...list, { key: nextKey++, areaId: '', qty: '', unitId: fallbackUnit, lines: [blankLine()] }])
   const removeArea = (key: number) => onChange((list) => list.filter((a) => a.key !== key))
   const addLine = (areaKey: number) => onChange((list) => list.map((a) => (a.key === areaKey ? { ...a, lines: [...a.lines, blankLine()] } : a)))
   const removeLine = (areaKey: number, lineKey: number) =>
     onChange((list) => list.map((a) => (a.key === areaKey ? { ...a, lines: a.lines.filter((l) => l.key !== lineKey) } : a)))
   const areaValue = (a: Area) => a.lines.reduce((s, l) => s + lineValue(a, l), 0)
-
-  // Split: give part of an area to another applicator. The new row copies the products, consumptions and rates;
-  // the original row keeps the rest, so the total quantity is unchanged. "Undo split" adds it back.
-  const [split, setSplit] = useState<{ key: number; applicatorId: string; qty: string; error?: string } | null>(null)
-  const round = (v: number) => Number(v.toFixed(6))
-  const doSplit = () => {
-    if (!split) return
-    const src = areas.find((a) => a.key === split.key)
-    const total = src ? num(src.qty) : NaN
-    const part = num(split.qty)
-    if (!(part > 0) || !(part < total)) return setSplit({ ...split, error: `Give a quantity between 0 and ${fmtNum(total)}` })
-    if (!split.applicatorId) return setSplit({ ...split, error: 'Choose the applicator for this part' })
-    onChange((list) => list.flatMap((a) => a.key !== split.key ? [a] : [
-      { ...a, qty: String(round(total - part)) },
-      { key: nextKey++, areaId: a.areaId, qty: String(part), unitId: a.unitId, applicatorId: split.applicatorId, splitOf: a.key,
-        lines: a.lines.map((l) => ({ key: nextKey++, productId: l.productId, consumption: l.consumption, rate: l.rate, packSize: l.packSize })) },
-    ]))
-    setSplit(null)
-  }
-  const undoSplit = (row: Area) => onChange((list) => list
-    .filter((a) => a.key !== row.key)
-    .map((a) => (a.key === row.splitOf ? { ...a, qty: String(round((num(a.qty) || 0) + (num(row.qty) || 0))) } : a)))
 
   return (
     <>
@@ -115,37 +86,10 @@ export function AreasGrid({ areas, onChange, totalLabel = 'Opportunity value', d
               <input aria-label="Area quantity" type="number" min={0} step="any" placeholder="Area qty" value={a.qty}
                 onChange={(e) => setArea(a.key, { qty: e.target.value })} />
               <SearchSelect className="unit" ariaLabel="Area unit" noBlank value={a.unitId} options={areaUnitOptions(a.unitId)} onChange={(v) => setArea(a.key, { unitId: v })} />
-              <SearchSelect className="pa" ariaLabel="Applicator" value={a.applicatorId} options={applicators} onChange={(v) => setArea(a.key, { applicatorId: v })}
-                placeholder={defaultApplicator ? `PA: ${defaultApplicator} (default)` : 'PA: — applicator —'} />
               <span className="spacer" />
               <strong>₹{fmtNum(areaValue(a))} L</strong>
-              {a.splitOf && areas.some((x) => x.key === a.splitOf)
-                ? <button type="button" className="link" onClick={() => undoSplit(a)} title="Give this quantity back to the area it was split from">Undo split</button>
-                : <button type="button" className="link" disabled={!a.areaId || !(num(a.qty) > 0)} onClick={() => setSplit({ key: a.key, applicatorId: '', qty: '' })}
-                    title="Give part of this area to another applicator">Split</button>}
               <button type="button" className="link danger-text" onClick={() => removeArea(a.key)}>Remove area</button>
             </div>
-            {split?.key === a.key ? (
-              <div className="split-box">
-                <strong>Give part of this area to another applicator</strong>
-                <div className="split-row">
-                  <div className="field">
-                    <label>Applicator</label>
-                    <SearchSelect ariaLabel="Split applicator" placeholder="— applicator —" value={split.applicatorId} options={applicators}
-                      onChange={(v) => setSplit({ ...split, applicatorId: v, error: undefined })} />
-                  </div>
-                  <div className="field">
-                    <label htmlFor={`split-qty-${a.key}`}>Quantity ({areaUnit}, of {fmtNum(num(a.qty))})</label>
-                    <input id={`split-qty-${a.key}`} type="number" min={0} step="any" value={split.qty} autoFocus
-                      onChange={(e) => setSplit({ ...split, qty: e.target.value, error: undefined })}
-                      onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); doSplit() } }} />
-                  </div>
-                  <button type="button" onClick={() => setSplit(null)}>Cancel</button>
-                  <button type="button" className="primary" onClick={doSplit}>Split</button>
-                </div>
-                {split.error ? <div className="bad-text" role="alert">{split.error}</div> : null}
-              </div>
-            ) : null}
             <div className="table-wrap">
               <table className="lines">
                 <thead>
@@ -217,13 +161,13 @@ export function AreasEditor({ opportunity, onSaved }: { opportunity: Opportunity
   const [error, setError] = useState<string | null>(null)
   const productById = useMemo(() => new Map(meta.products.map((p) => [String(p.id), p])), [meta.products])
   const productLabel = useProductLabel()
-  const paName = (id: number | null) => (id ? opportunity.applicatorSplit.find((x) => x.id === id)?.name : opportunity.applicatorName) || ''
+  const [splitting, setSplitting] = useState(false)
 
   const change = (fn: (list: Area[]) => Area[]) => { setAreas(fn); setDirty(true) }
   const startEdit = (withNewArea = false) => {
     const rows = fromDetail(opportunity)
     const unit = String(mastersOf(meta, 'unit').find((u) => u.active && u.tag !== 'product')?.id ?? '')
-    setAreas(withNewArea ? [...rows, { key: nextKey++, areaId: '', qty: '', unitId: unit, applicatorId: '', lines: [blankLine()] }] : rows)
+    setAreas(withNewArea ? [...rows, { key: nextKey++, areaId: '', qty: '', unitId: unit, lines: [blankLine()] }] : rows)
     setDirty(withNewArea)
     setReason('')
     setError(null)
@@ -233,18 +177,24 @@ export function AreasEditor({ opportunity, onSaved }: { opportunity: Opportunity
     if (dirty && !(await confirm('Discard your changes to the application areas?', 'Discard'))) return
     setAreas(fromDetail(opportunity)); setDirty(false); setError(null); setEditing(false)
   }
+  // A won opportunity: Save first asks why the scope is changing (a popup), then saves.
+  const [asking, setAsking] = useState(false)
+  const [reasonError, setReasonError] = useState<string | null>(null)
   const save = async () => {
-    setError(null)
+    if (won && !asking) { setReasonError(null); setAsking(true); return }
+    setError(null); setReasonError(null)
     setBusy(true)
     try {
       if (won && !reason.trim()) throw new Error('Give a reason for changing the scope of a won opportunity')
       await saveAreasFn({ data: { id: opportunity.id, areas: toPayload(areas), changeReason: won ? reason : undefined } })
+      setAsking(false)
       setDirty(false)
       setEditing(false)
       toast('Application areas saved')
       onSaved()
     } catch (e) {
-      setError((e as Error).message)
+      if (won) setReasonError((e as Error).message)
+      else setError((e as Error).message)
     } finally { setBusy(false) }
   }
 
@@ -253,6 +203,8 @@ export function AreasEditor({ opportunity, onSaved }: { opportunity: Opportunity
       <h2>Application areas & products</h2>
       {closed || editing ? null : (
         <div className="actions" style={{ display: 'flex', gap: 8 }}>
+          {opportunity.areas.length ? <button type="button" onClick={() => setSplitting(true)}
+            title="Give part of this scope to another applicator, as a separate opportunity">Split…</button> : null}
           {opportunity.areas.length ? <button type="button" onClick={() => startEdit()}>Edit</button> : null}
           <button type="button" className="primary" onClick={() => startEdit(true)}>+ Add area</button>
         </div>
@@ -264,20 +216,30 @@ export function AreasEditor({ opportunity, onSaved }: { opportunity: Opportunity
     return (
       <div className="areas">
         {head}
-        <AreasGrid areas={areas} onChange={change} defaultApplicator={opportunity.applicatorName || undefined} />
-        {won ? (
-          <div className="field reason-field">
-            <label htmlFor="scope-reason">Why is the scope changing? *</label>
-            <textarea id="scope-reason" rows={2} value={reason} onChange={(e) => setReason(e.target.value)}
-              placeholder="e.g. Client added the podium; consumption revised after trials" />
-            <div className="hint">This opportunity is won. The change and the reason go into the activity log; the value at award ({`₹${fmtNum(opportunity.wonValueL ?? 0)} L`}) stays as it was.</div>
-          </div>
+        <AreasGrid areas={areas} onChange={change} />
+        {won && asking ? (
+          <Modal title="Why is the scope changing?" onClose={() => setAsking(false)} small>
+            <form onSubmit={(e) => { e.preventDefault(); e.stopPropagation(); save() }}>
+              <p className="hint" style={{ marginTop: 0 }}>This opportunity is won. The change and your reason go into the activity log; the value at award
+                ({`₹${fmtNum(opportunity.wonValueL ?? 0)} L`}) stays as it was.</p>
+              <div className="field wide">
+                <label htmlFor="scope-reason">Reason *</label>
+                <textarea id="scope-reason" rows={3} autoFocus required value={reason} onChange={(e) => setReason(e.target.value)}
+                  placeholder="e.g. Client added the podium; consumption revised after trials" />
+              </div>
+              <ErrorBox error={reasonError} />
+              <div className="form-actions">
+                <button type="button" onClick={() => setAsking(false)} disabled={busy}>Back to editing</button>
+                <button type="submit" className="primary" disabled={busy || !reason.trim()}>Save changes</button>
+              </div>
+            </form>
+          </Modal>
         ) : null}
         <ErrorBox error={error} />
         <div className="form-actions sticky-actions">
           {dirty ? <span className="muted">Unsaved changes</span> : null}
           <button type="button" onClick={cancel} disabled={busy}>Cancel</button>
-          <button type="button" className="primary" onClick={save} disabled={!dirty || busy}>Save</button>
+          <button type="button" className="primary" onClick={save} disabled={!dirty || busy}>{won ? "Save…" : "Save"}</button>
         </div>
       </div>
     )
@@ -298,7 +260,6 @@ export function AreasEditor({ opportunity, onSaved }: { opportunity: Opportunity
               <span className="area-no">{ai + 1}</span>
               <strong>{masterName(meta, a.areaId)}</strong>
               <span className="muted">{fmtNum(a.qty)} {unit}</span>
-              {paName(a.applicatorId) ? <span className="muted">· PA: {paName(a.applicatorId)}{a.applicatorId ? '' : ' (default)'}</span> : null}
               <span className="spacer" />
               <strong>₹{fmtNum(value)} L</strong>
             </div>
@@ -338,6 +299,7 @@ export function AreasEditor({ opportunity, onSaved }: { opportunity: Opportunity
             : <span>Opportunity value: <strong>₹{fmtNum(opportunity.valueL)} L</strong></span>}
         </div>
       ) : null}
+      {splitting ? <SplitDialog opportunity={opportunity} onClose={() => setSplitting(false)} onDone={() => { setSplitting(false); onSaved() }} /> : null}
       {closed ? <p className="hint">This opportunity is {opportunity.stage}, so its application areas can’t be changed.</p> : null}
     </div>
   )

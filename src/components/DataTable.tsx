@@ -4,7 +4,8 @@
 // (see useTableState), so it survives going into a record and coming back.
 import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
-import { MonthPicker, fmtMonth, fmtNum } from './ui.tsx'
+import { ListToolbar, MonthPicker, fmtMonth, fmtNum, matchesSearch } from './ui.tsx'
+export { matchesSearch }
 
 export interface DColumn<T> {
   key: string
@@ -18,10 +19,13 @@ export interface DColumn<T> {
   /** filter kind and the value(s) it looks at */
   filter?: 'values' | 'range' | 'month'
   value?: (row: T) => string | number | string[] | null | undefined
+  /** extra text the search box looks at for this column (when value/sort aren't the shown text) */
+  searchText?: (row: T) => string | null | undefined
 }
 
 type RangeFilter = { from?: string; to?: string }
-export interface TableState { sort?: string; dir?: 'asc' | 'desc'; f?: Record<string, string[] | RangeFilter> }
+export interface TableState { sort?: string; dir?: 'asc' | 'desc'; f?: Record<string, string[] | RangeFilter>; q?: string }
+
 
 const asList = (v: unknown): string[] => (Array.isArray(v) ? v.map(String) : v == null || v === '' ? [''] : [String(v)])
 const BLANK = '(blank)'
@@ -43,9 +47,13 @@ function passes<T>(c: DColumn<T>, row: T, f: string[] | RangeFilter) {
 
 const isActive = (f: string[] | RangeFilter | undefined) => !!f && (Array.isArray(f) ? true : !!(f.from || f.to))
 
-export function DataTable<T extends { id?: number | string }>({ columns, rows, onRow, empty = 'Nothing here yet.', state: outer, onState, footer = false }: {
+export function DataTable<T extends { id?: number | string }>({ columns, rows, onRow, empty = 'Nothing here yet.', state: outer, onState, footer = false, search, toolbar, panel, summary }: {
   columns: (DColumn<T> | null | false)[]; rows: T[]; onRow?: (row: T) => void; empty?: ReactNode
   state?: TableState; onState?: (s: TableState) => void; footer?: boolean
+  /** shows a search box with this placeholder; it looks at every column */
+  search?: string
+  /** more buttons on the same toolbar row (Filters, actions), the filter panel under it, and a summary at the right */
+  toolbar?: ReactNode; panel?: ReactNode; summary?: ReactNode
 }) {
   const cols = columns.filter(Boolean) as DColumn<T>[]
   const [inner, setInner] = useState<TableState>({})
@@ -55,6 +63,10 @@ export function DataTable<T extends { id?: number | string }>({ columns, rows, o
 
   const shown = useMemo(() => {
     let list = rows
+    if (search && state.q) {
+      const text = (r: T) => cols.map((c) => [c.searchText?.(r), ...asList(c.value ? c.value(r) : c.sort?.(r))].join(' ')).join(' ')
+      list = list.filter((r) => matchesSearch(text(r), state.q))
+    }
     for (const [key, f] of Object.entries(state.f ?? {})) {
       const c = cols.find((x) => x.key === key)
       if (c && isActive(f)) list = list.filter((r) => passes(c, r, f))
@@ -84,6 +96,11 @@ export function DataTable<T extends { id?: number | string }>({ columns, rows, o
   const menuCol = menu ? cols.find((c) => c.key === menu.key) : undefined
   return (
     <>
+      {search || toolbar || summary ? (
+        <ListToolbar search={search ? { value: state.q ?? '', placeholder: search, onChange: (q) => setState({ ...state, q: q || undefined }) } : undefined}
+          summary={state.q || activeCount ? `${shown.length} of ${rows.length}` : summary}>{toolbar}</ListToolbar>
+      ) : null}
+      {panel}
       {activeCount ? (
         <div className="col-filters-bar">
           <span className="muted">Column filters: {cols.filter((c) => isActive(state.f?.[c.key])).map((c) => c.label).join(', ')} · showing {shown.length} of {rows.length}</span>
@@ -124,7 +141,7 @@ export function DataTable<T extends { id?: number | string }>({ columns, rows, o
                 {cols.map((c) => <td key={c.key} className={c.num ? 'num' : ''}>{c.render(r)}</td>)}
               </tr>
             )) : (
-              <tr><td colSpan={cols.length}><div className="empty">{rows.length ? 'No rows match the column filters.' : empty}</div></td></tr>
+              <tr><td colSpan={cols.length}><div className="empty">{rows.length ? (state.q ? 'Nothing matches the search.' : 'No rows match the column filters.') : empty}</div></td></tr>
             )}
           </tbody>
           {footer && shown.length ? (
@@ -243,3 +260,4 @@ export const stringifyTableState = (s: TableState) => {
   if (!Object.keys(clean.f ?? {}).length) delete clean.f
   return Object.keys(clean).length ? JSON.stringify(clean) : undefined
 }
+

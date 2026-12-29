@@ -403,3 +403,57 @@ button.pi.auto:hover { background: var(--accent-soft); }
   border-radius: 8px; box-shadow: var(--shadow); padding: 8px 10px; font-size: 12px; }
 .plegend { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-top: 10px; }
 .plegend > span { display: inline-flex; align-items: center; gap: 4px; }
+
+/* Date picker (same look as the month picker) */
+.date-pop { width: 290px; }
+.date-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; }
+.date-grid .date-dow { text-align: center; font-size: 11px; color: var(--muted); padding-bottom: 2px; }
+.date-grid button { justify-content: center; padding: 6px 0; font-weight: 500; }
+.date-grid button.today, .month-grid button.today { border-color: var(--accent); }
+.date-grid button.chosen { background: var(--accent); border-color: var(--accent); color: var(--accent-text); }
+.date-grid button:disabled, .month-grid button:disabled { opacity: .35; cursor: not-allowed; }
+
+/* Key contacts typed in while creating an account or channel partner */
+.new-contacts .contact-row { display: grid; grid-template-columns: 1.2fr 1fr 1.3fr auto; gap: 6px; margin-bottom: 6px; align-items: center; }
+@media (max-width: 600px) { .new-contacts .contact-row { grid-template-columns: 1fr 1fr; } }
+
+/* Read-only values inside forms (e.g. the opportunity's competitors in the Won / Lost form) */
+.readonly-value { padding: 8px 10px; border: 1px dashed var(--border); border-radius: 8px; background: var(--surface-2); min-height: 36px; }
+.chip.none-chip { border-style: dashed; }
+
+/* Number boxes: no up / down arrows anywhere — a plain box */
+input[type=number] { -moz-appearance: textfield; appearance: textfield; }
+input[type=number]::-webkit-inner-spin-button,
+input[type=number]::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
+
+/* Lists: one toolbar row (search · Filters · actions · summary on the right), so the list keeps the space */
+.list-toolbar { margin-bottom: 8px; }
+.list-toolbar .field.search { margin: 0; }
+.list-toolbar .field.search input { width: 100%; }
+.toolbar-summary { margin-left: auto; white-space: nowrap; font-size: 13px; }
+.list-toolbar .check-inline { margin: 0; }
+.info-tip { color: var(--muted); cursor: help; font-size: 15px; line-height: 1; user-select: none; }
+.info-tip:focus { outline: 2px solid var(--accent, #2563eb); outline-offset: 2px; border-radius: 50%; }
+@media (max-width: 640px) {
+  .toolbar .field.search { width: 100%; }
+  .toolbar-summary { margin-left: 0; }
+}
+
+/* Projections (one number per product, one ✓ per order) */
+table.projections .pact { width: 120px; text-align: right; white-space: nowrap; }
+table.projections .pin { display: inline-flex; align-items: center; gap: 2px; }
+table.projections .pin input { margin-left: auto; }
+table.projections button.small { padding: 3px 10px; font-size: 12px; height: 26px; }
+table.projections .pdone { display: inline-flex; align-items: center; gap: 4px; }
+.good-text { color: var(--good); }
+/* Two-way switch (e.g. Projections: Entry | Full view) */
+.seg { display: inline-flex; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; }
+.seg a { padding: 6px 12px; font-size: 13px; color: var(--text, inherit); text-decoration: none; background: var(--surface); }
+.seg a + a { border-left: 1px solid var(--border); }
+.seg a.on { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+table.projections .unit { color: var(--muted); font-size: 11px; font-weight: 400; }
+table.projections input[type='number'] { width: 96px; }
+.seg button { padding: 6px 12px; font-size: 13px; border: 0; border-radius: 0; background: var(--surface); height: auto; }
+.seg button + button { border-left: 1px solid var(--border); }
+.seg button.on { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+table.projections .pexec { width: 150px; white-space: nowrap; }

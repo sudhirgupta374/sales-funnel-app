@@ -118,10 +118,13 @@ function OrderPage() {
 function BillingDialog({ order: o, onClose, onSaved }: { order: OrderDetail; onClose: () => void; onSaved: () => void }) {
   const { toast } = useFeedback()
   const [qty, setQty] = useState<Record<number, string>>({})
+  // Billing is typed in packs; what that comes to in the product's unit (Kg / Ltr / m² …) is shown as you type
+  const size = (l: OrderDetail['lines'][number]) => (l.packSize > 0 ? l.packSize : 1)
+  const packsOf = (l: OrderDetail['lines'][number]) => Number(qty[l.productId] || 0)
   const { busy, error, onSubmit } = useSubmit(async (data) => {
     await addBillingFn({ data: {
       id: o.id, billedOn: String(data.billedOn), reference: String(data.reference ?? ''), remarks: String(data.remarks ?? ''),
-      lines: o.lines.map((l) => ({ productId: l.productId, packs: Number(qty[l.productId] || 0) })),
+      lines: o.lines.map((l) => ({ productId: l.productId, packs: packsOf(l) })),
     } })
     toast('Billing recorded')
     onSaved()
@@ -136,15 +139,22 @@ function BillingDialog({ order: o, onClose, onSaved }: { order: OrderDetail; onC
         </div>
         <table className="lines" style={{ marginTop: 12 }}>
           <thead><tr><th>Product</th><th className="num">Balance</th><th className="num">Packs billed now</th></tr></thead>
-          <tbody>{o.lines.map((l) => (
-            <tr key={l.productId}><td>{l.product}<div className="hint">{fmtNum(l.packSize)} {l.unit} {l.packType}</div></td>
-              <td className="num">{packs(l.balancePacks, l.packType)}</td>
-              <td className="num"><input aria-label={`Packs of ${l.product}`} type="number" min={0} step="any" value={qty[l.productId] ?? ''}
-                onChange={(e) => setQty((q) => ({ ...q, [l.productId]: e.target.value }))} />
-                {Number(qty[l.productId]) > l.balancePacks ? <div className="hint warn-text">More than the balance (allowed)</div> : null}</td></tr>
-          ))}</tbody>
+          <tbody>{o.lines.map((l) => {
+            const p = packsOf(l)
+            const typed = Number(qty[l.productId]) > 0
+            return (
+              <tr key={l.productId}><td>{l.product}<div className="hint">{fmtNum(l.packSize)} {l.unit} {l.packType}</div></td>
+                <td className="num">{packs(l.balancePacks, l.packType)}<div className="hint">{fmtNum(l.balancePacks * size(l))} {l.unit}</div></td>
+                <td className="num">
+                  <span className="unit-input"><input aria-label={`Billed now: ${l.product}`} type="number" min={0} step="any" value={qty[l.productId] ?? ''}
+                    onChange={(e) => setQty((q) => ({ ...q, [l.productId]: e.target.value }))} />
+                    <span className="muted">{l.packType || 'packs'}</span></span>
+                  {typed ? <div className="hint">= {fmtNum(p * size(l))} {l.unit}</div> : null}
+                  {p > l.balancePacks + 1e-9 ? <div className="hint warn-text">More than the balance (allowed)</div> : null}</td></tr>
+            )
+          })}</tbody>
         </table>
-        <p className="hint">Enter packs only; the value is worked out from the order’s price per pack. Leave a product empty if it wasn’t billed.</p>
+        <p className="hint">The value is worked out from the order’s price per pack. Leave a product empty if it wasn’t billed.</p>
         <ErrorBox error={error} />
         <div className="form-actions"><button type="button" onClick={onClose}>Cancel</button><button type="submit" className="primary" disabled={busy}>Save billing</button></div>
       </form>

@@ -37,23 +37,48 @@ export const cycleMonths = (cycle: string) => ({
   crossesYear: Number(cycle.slice(5, 7)) >= 11, // Nov and Dec cycles: the next 3 months run into the next year
 })
 
-/**
- * Automatic projection: the balance (packs) spread evenly over the execution months still to come, from the cycle
- * month (or the execution start, if later) to the end of the duration; whole packs, adding up exactly to the balance.
- * If the duration is over, the whole balance falls in the cycle month. No execution start or duration: no auto value.
- */
-export function autoProjection(balance: number, execStart: string | null | undefined, duration: number | null | undefined, cycle: string) {
-  if (!execStart || !MONTH_KEY.test(execStart) || !(Number(duration) > 0)) return null
-  if (!(balance > 0)) return { nextMonthPacks: 0, cyPacks: 0, next3Packs: 0 }
-  const end = addMonths(execStart, Math.ceil(Number(duration)) - 1)
-  const months: string[] = []
-  for (let k = execStart > cycle ? execStart : cycle; k <= end; k = addMonths(k, 1)) months.push(k)
-  if (!months.length) months.push(cycle)
-  const whole = Math.floor(balance)
+const sumOf = (per: { k: string; packs: number }[], f: (k: string) => boolean) => +per.filter((p) => f(p.k)).reduce((s, p) => s + p.packs, 0).toFixed(3)
+/** Whole packs spread evenly over n months, adding up exactly to the total (any fraction goes on the last month). */
+function spreadEven(total: number, months: string[]) {
+  const whole = Math.floor(total)
   const base = Math.floor(whole / months.length)
   const extra = whole % months.length
-  const per = months.map((k, i) => ({ k, packs: base + (i < extra ? 1 : 0) + (i === months.length - 1 ? balance - whole : 0) }))
-  const { year, next3 } = cycleMonths(cycle)
-  const sum = (f: (k: string) => boolean) => +per.filter((p) => f(p.k)).reduce((s, p) => s + p.packs, 0).toFixed(3)
-  return { nextMonthPacks: sum((k) => k === cycle), cyPacks: sum((k) => k.startsWith(year)), next3Packs: sum((k) => next3.includes(k)) }
+  return months.map((k, i) => ({ k, packs: base + (i < extra ? 1 : 0) + (i === months.length - 1 ? +(total - whole).toFixed(3) : 0) }))
 }
+/** The execution months from `from` (or the start, if later) to the end of the duration. */
+function executionMonths(execStart: string, duration: number, from: string) {
+  const end = addMonths(execStart, Math.ceil(duration) - 1)
+  const out: string[] = []
+  for (let k = execStart > from ? execStart : from; k <= end; k = addMonths(k, 1)) out.push(k)
+  return out
+}
+const hasExecution = (execStart: string | null | undefined, duration: number | null | undefined) => !!execStart && MONTH_KEY.test(execStart) && Number(duration) > 0
+
+/**
+ * A cycle's projection from one number: the packs for next month (the cycle month). Left out, it is the automatic
+ * value — the balance spread evenly over the execution months still to come, from the cycle month (or the start, if
+ * later) to the end of the duration. Either way the rest of the balance is spread evenly over the execution months
+ * after next month (the month after, if the duration is over), which gives the next 3 months and this year.
+ * No execution start or duration: no automatic value; a typed next month then counts for all three.
+ */
+export function projectFrom(balance: number, execStart: string | null | undefined, duration: number | null | undefined, cycle: string, nextMonth?: number | null) {
+  const typed = nextMonth != null && Number.isFinite(nextMonth)
+  if (!hasExecution(execStart, duration)) {
+    if (!typed) return null
+    return { nextMonthPacks: nextMonth!, cyPacks: nextMonth!, next3Packs: nextMonth! }
+  }
+  if (!(balance > 0)) return { nextMonthPacks: typed ? nextMonth! : 0, cyPacks: typed ? nextMonth! : 0, next3Packs: typed ? nextMonth! : 0 }
+  let nm = nextMonth ?? 0
+  if (!typed) {
+    const all = executionMonths(execStart!, Number(duration), cycle)
+    nm = !all.length ? balance : all[0] === cycle ? spreadEven(balance, all)[0].packs : 0
+  }
+  const later = executionMonths(execStart!, Number(duration), addMonths(cycle, 1))
+  const per = spreadEven(Math.max(0, +(balance - nm).toFixed(3)), later.length ? later : [addMonths(cycle, 1)])
+  const { year, next3 } = cycleMonths(cycle)
+  return { nextMonthPacks: nm, cyPacks: +(nm + sumOf(per, (k) => k.startsWith(year))).toFixed(3), next3Packs: +(nm + sumOf(per, (k) => next3.includes(k))).toFixed(3) }
+}
+
+/** The automatic projection (nothing typed). */
+export const autoProjection = (balance: number, execStart: string | null | undefined, duration: number | null | undefined, cycle: string) =>
+  projectFrom(balance, execStart, duration, cycle, null)

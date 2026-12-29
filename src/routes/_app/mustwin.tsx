@@ -1,7 +1,7 @@
 import { Link, createFileRoute, useRouter } from '@tanstack/react-router'
 import { useState } from 'react'
 import { PageHead } from '../../components/PageHead.tsx'
-import { ErrorBox, Field, Modal, Table, fmtMonth, fmtNum, useFeedback, useSubmit } from '../../components/ui.tsx'
+import { ErrorBox, Field, ListToolbar, Modal, Table, fmtMonth, fmtNum, matchesSearch, useFeedback, useSubmit } from '../../components/ui.tsx'
 import { listProjectsFn, updateProjectFn } from '../../lib/api.ts'
 import { masterName, useIsManager, useMeta } from '../../lib/session.ts'
 
@@ -22,8 +22,10 @@ function MustWin() {
   const { toast } = useFeedback()
   const [adding, setAdding] = useState(false)
   const limit = meta.mustWinLimit
+  const [q, setQ] = useState('')
+  const shown = mustWin.filter((r) => matchesSearch([r.name, r.accountName, r.ownerName, r.categoryName, r.ownerCluster].join(' '), q))
   const byCluster = new Map<string, typeof mustWin>()
-  for (const p of mustWin) {
+  for (const p of shown) {
     const k = p.ownerCluster || 'No cluster'
     byCluster.set(k, [...(byCluster.get(k) ?? []), p])
   }
@@ -36,10 +38,11 @@ function MustWin() {
   }
   return (
     <div>
-      <PageHead title="Must-win projects">
+      <PageHead title="Must-win projects" info={`Up to ${limit} projects per cluster. A project leaves the list automatically when it has no open opportunity left.`}>
         <button type="button" className="primary" disabled={!candidates.length} onClick={() => setAdding(true)}>+ Add project</button>
       </PageHead>
-      <p className="muted" style={{ marginTop: -8 }}>Up to {limit} projects per cluster. A project leaves the list automatically when it has no open opportunity left.</p>
+      <ListToolbar search={{ value: q, onChange: setQ, placeholder: 'Search project, account, owner…' }}
+        summary={q ? `${shown.length} of ${mustWin.length}` : `${mustWin.length} ${mustWin.length === 1 ? 'project' : 'projects'}`} />
       {byCluster.size ? [...byCluster].sort(([a], [b]) => a.localeCompare(b)).map(([cluster, rows]) => (
         <div className="section" key={cluster}>
           <h2>{cluster} <span className="muted" style={{ fontWeight: 400 }}>· {rows.length} of {limit}</span></h2>

@@ -3,7 +3,7 @@ import '@tanstack/react-start/server-only'
 // so it can be called from server functions in the app and directly from tests.
 import { and, asc, eq, gt, lt, ne, sql } from 'drizzle-orm'
 import type { DB } from './db.ts'
-import { sessions, settings, users, type PublicUser } from './schema.ts'
+import { masterItems, sessions, settings, users, type PublicUser } from './schema.ts'
 import { ForbiddenError, NotFoundError, ValidationError } from './errors.ts'
 import { hashPassword, newToken, passwordProblem, SESSION_DAYS, tokenHash, verifyPassword } from './auth.ts'
 import { seedReference } from './seed.ts'
@@ -24,7 +24,7 @@ const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
 // ---------- reference data ----------
 export async function getSettings(db: DB) {
   const rows = await db.select().from(settings)
-  const out: Record<string, string> = { fy_start_month: '4', company_name: 'Sales Funnel' }
+  const out: Record<string, string> = { fy_start_month: '4', company_name: 'Sales Funnel', specified_funnel: 'handled' }
   for (const r of rows) out[r.key] = r.value
   return out
 }
@@ -103,6 +103,16 @@ async function emailTaken(db: DB, email: string, exceptId = 0) {
   return !!row
 }
 
+/** A user's territory must be one in Masters → Territories (or empty); it also sets the user's cluster. */
+async function territoryOf(db: DB, raw: unknown) {
+  const name = String(raw ?? '').trim()
+  if (!name) return { territory: '' }
+  const [t] = await db.select().from(masterItems).where(and(eq(masterItems.kind, 'territory'), sql`lower(${masterItems.name}) = ${name.toLowerCase()}`))
+  if (!t) throw new ValidationError('Choose a territory from Masters → Territories')
+  const [c] = t.parentId ? await db.select({ name: masterItems.name }).from(masterItems).where(eq(masterItems.id, t.parentId)) : []
+  return { territory: t.name, ...(c ? { cluster: c.name } : {}) }
+}
+
 async function insertUser(db: DB, input: Record<string, unknown>) {
   const name = String(input.name ?? '').trim()
   const email = String(input.email ?? '').trim().toLowerCase()
@@ -115,7 +125,7 @@ async function insertUser(db: DB, input: Record<string, unknown>) {
   if (await emailTaken(db, email)) throw new ValidationError('That email is already in use')
   const [u] = await db.insert(users).values({
     name, email, role, passwordHash: await hashPassword(String(input.password)),
-    region: String(input.region ?? '').trim(), cluster: String(input.cluster ?? '').trim(), territory: String(input.territory ?? '').trim(),
+    region: String(input.region ?? '').trim(), cluster: String(input.cluster ?? '').trim(), ...(await territoryOf(db, input.territory)),
     state: String(input.state ?? '').trim().slice(0, 80), city: String(input.city ?? '').trim().slice(0, 80),
   }).returning(publicUser)
   return u
@@ -145,6 +155,7 @@ export async function updateUser(db: DB, user: PublicUser, id: number, input: Re
     next.role = input.role as Role
   }
   if ('active' in input) next.active = !!input.active
+  if ('territory' in input) Object.assign(next, await territoryOf(db, input.territory))
   if (!next.name) throw new ValidationError('Name is required')
   if (id === user.id && (next.role !== 'admin' || !next.active)) throw new ValidationError('You cannot remove your own admin access')
   const password = input.password ? String(input.password) : ''
@@ -170,6 +181,11 @@ export async function updateSettings(db: DB, user: PublicUser, input: Record<str
     const m = Number(input.fy_start_month)
     if (!Number.isInteger(m) || m < 1 || m > 12) throw new ValidationError('Financial year start must be a month 1-12')
     await upsert('fy_start_month', String(m))
+  }
+  if ('specified_funnel' in input) {
+    const v = String(input.specified_funnel)
+    if (!['handled', 'status'].includes(v)) throw new ValidationError('Choose what counts as the specified funnel')
+    await upsert('specified_funnel', v)
   }
   if ('company_name' in input) {
     const name = String(input.company_name ?? '').trim().slice(0, 80)

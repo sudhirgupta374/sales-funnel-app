@@ -9,6 +9,7 @@ import productCatalogue from './products.json' with { type: 'json' }
 import { masterCase, PARTIAL_AWARD, type MasterKind } from '../lib/masters.ts'
 import { tidyName } from '../lib/textcase.ts'
 import { mergeDuplicateCompanies } from './masters.ts'
+import { separateAreaApplicators } from './projects.ts'
 import { STATES_AND_CITIES } from './locations.ts'
 
 type Seed = { name: string; tag?: string; flag?: boolean; minValue?: number; maxValue?: number | null; locked?: boolean; parent?: string }
@@ -29,6 +30,12 @@ const FAMILY_SEGMENT: Record<string, string> = {
 const names = (...n: string[]): Seed[] => n.map((name) => ({ name }))
 /** Win / loss reasons that apply to both outcomes. */
 const bothWays = (...n: string[]): Seed[] => n.map((name) => ({ name, tag: 'both' }))
+
+/** Payment terms: advance, then 15 to 120 days in steps of 15. */
+/** The standard territories of the Mumbai cluster (Dashboard rows); admins edit them in Masters → Territories. */
+export const TERRITORIES = ['CS_Mumbai Govt', 'CS_Navi Mumbai', 'CS_Repair Mumbai', 'CS_Infra Mumbai', 'CS_North Mumbai', 'CS_West Mumbai', 'CS_Central Mumbai']
+
+export const PAYMENT_TERMS = ['Advance', ...Array.from({ length: 8 }, (_, i) => `${(i + 1) * 15} days`)]
 
 /** In dependency order: parents before children. */
 export const SEEDS: [MasterKind, Seed[]][] = [
@@ -66,15 +73,16 @@ export const SEEDS: [MasterKind, Seed[]][] = [
   ['productSegment', names('WATERPROOFING', 'FLOORING', 'REPAIRS')],
   ['productFamily', Object.entries(FAMILY_SEGMENT).map(([name, parent]) => ({ name, parent }))],
   ['customerSegment', names('Contractor', 'Builder', 'Direct')],
-  ['paymentTerm', names('Advance', '30 days', '45 days', '60 days', '90 days')],
+  ['paymentTerm', names(...PAYMENT_TERMS)],
   ['taxTerm', [
     { name: 'Freight included, taxes extra', flag: true }, { name: 'Freight and taxes included' }, { name: 'Freight and taxes extra' },
   ]],
+  ['lossGroup', names('On price', 'On specs', 'Others')],
   ['lostReason', bothWays('PRICE FACTOR', 'SPECIFICATION', 'PRODUCT COMPLIANCE', 'BRAND PULL', 'CREDENTIALS', 'SPEC BREAK',
     'TRI-PARTY WARRANTY', 'INHOUSE AGENCY', 'PA/PBA SELECTION', 'STAKEHOLDER INFLUENCE', 'SALES RINGFENCING', 'OTHERS')],
 ]
 
-const PARENT_KIND: Partial<Record<MasterKind, MasterKind>> = { subSegment: 'businessSegment', productFamily: 'productSegment', city: 'state' }
+const PARENT_KIND: Partial<Record<MasterKind, MasterKind>> = { subSegment: 'businessSegment', productFamily: 'productSegment', city: 'state', territory: 'cluster' }
 
 /** Name → id for one kind, keyed in lower case (names get re-capitalised by tidyReference). */
 async function idsByName(db: DB, kind: MasterKind) {
@@ -129,11 +137,72 @@ export async function seedReference(db: DB) {
   await matchLocations(db)
   await mergeDuplicateCompanies(db)
 
+  // Payment terms (Dec 2026): top up an existing list to Advance, 15 … 120 days, once — later admin edits are kept.
+  const [termsDone] = await db.select().from(settings).where(eq(settings.key, 'payment_terms_v2'))
+  if (!termsDone && !seeded.has('paymentTerm')) {
+    const have = await db.select({ id: masterItems.id, name: masterItems.name }).from(masterItems).where(eq(masterItems.kind, 'paymentTerm'))
+    const byName = new Map(have.map((h) => [h.name.toLowerCase(), h.id]))
+    for (const [i, name] of PAYMENT_TERMS.entries()) {
+      const id = byName.get(name.toLowerCase())
+      if (id) await db.update(masterItems).set({ sortOrder: i + 1 }).where(eq(masterItems.id, id))
+      else await db.insert(masterItems).values({ kind: 'paymentTerm', name, sortOrder: i + 1 })
+    }
+    let next = PAYMENT_TERMS.length
+    for (const h of have) if (!PAYMENT_TERMS.some((n) => n.toLowerCase() === h.name.toLowerCase())) await db.update(masterItems).set({ sortOrder: ++next }).where(eq(masterItems.id, h.id))
+  }
+  await db.insert(settings).values({ key: 'payment_terms_v2', value: '1' }).onConflictDoNothing()
+
+  // One opportunity = one applicator (Dec 2026): areas that named their own applicator become separate opportunities, once.
+  const [splitDone] = await db.select().from(settings).where(eq(settings.key, 'split_areas_v1'))
+  if (!splitDone) {
+    await separateAreaApplicators(db)
+    await db.insert(settings).values({ key: 'split_areas_v1', value: '1' }).onConflictDoNothing()
+  }
+
   // The lost reason used when the rest of a partially awarded opportunity is marked lost.
   const reasons = await idsByName(db, 'lostReason')
   if (!reasons.has(PARTIAL_AWARD)) {
     const [{ max }] = await db.select({ max: sql<number>`coalesce(max(${masterItems.sortOrder}), 0)::int` }).from(masterItems).where(eq(masterItems.kind, 'lostReason'))
-    await db.insert(masterItems).values({ kind: 'lostReason', name: PARTIAL_AWARD, tag: 'loss', sortOrder: max + 1 })
+    const [others] = await db.select({ id: masterItems.id }).from(masterItems).where(and(eq(masterItems.kind, 'lossGroup'), eq(masterItems.name, 'Others')))
+    await db.insert(masterItems).values({ kind: 'lostReason', name: PARTIAL_AWARD, tag: 'loss', sortOrder: max + 1, parentId: others?.id ?? null })
+  }
+
+  // Dashboard (Dec 2026), once: each win / loss reason gets a loss-analysis group; clusters and territories become masters
+  // (from the cluster / territory typed on each user, plus the standard Mumbai territories), and users get matched to them.
+  const [dashDone] = await db.select().from(settings).where(eq(settings.key, 'dashboard_v1'))
+  if (!dashDone) {
+    const groups = await db.select().from(masterItems).where(eq(masterItems.kind, 'lossGroup'))
+    const group = (n: string) => groups.find((g) => g.name.toLowerCase() === n)?.id ?? null
+    const rs = await db.select().from(masterItems).where(eq(masterItems.kind, 'lostReason'))
+    for (const r of rs.filter((x) => x.parentId == null)) {
+      const n = r.name.toLowerCase()
+      await db.update(masterItems).set({ parentId: n.includes('price') ? group('on price') : n.includes('spec') ? group('on specs') : group('others') }).where(eq(masterItems.id, r.id))
+    }
+    const people = await db.select({ id: users.id, cluster: users.cluster, territory: users.territory }).from(users)
+    const clusters = await db.select().from(masterItems).where(eq(masterItems.kind, 'cluster'))
+    const clusterId = async (name: string) => {
+      const found = clusters.find((c) => c.name.toLowerCase() === name.toLowerCase())
+      if (found) return found.id
+      const [c] = await db.insert(masterItems).values({ kind: 'cluster', name, sortOrder: clusters.length + 1 }).returning()
+      clusters.push(c)
+      return c.id
+    }
+    const mumbai = await clusterId(people.find((u) => u.cluster.trim().toLowerCase() === 'mumbai')?.cluster.trim() || 'MUMBAI')
+    for (const c of new Set(people.map((u) => u.cluster.trim()).filter(Boolean))) await clusterId(c)
+    const terrs = await db.select().from(masterItems).where(eq(masterItems.kind, 'territory'))
+    const addTerritory = async (name: string, parentId: number) => {
+      if (terrs.some((t) => t.name.toLowerCase() === name.toLowerCase())) return
+      const [t] = await db.insert(masterItems).values({ kind: 'territory', name, parentId, sortOrder: terrs.length + 1 }).returning()
+      terrs.push(t)
+    }
+    for (const t of TERRITORIES) await addTerritory(t, mumbai)
+    for (const u of people.filter((x) => x.territory.trim())) await addTerritory(u.territory.trim(), u.cluster.trim() ? await clusterId(u.cluster.trim()) : mumbai)
+    for (const u of people.filter((x) => x.territory.trim())) { // same spelling as the master
+      const t = terrs.find((x) => x.name.toLowerCase() === u.territory.trim().toLowerCase())!
+      const c = clusters.find((x) => x.id === t.parentId)
+      await db.update(users).set({ territory: t.name, ...(c ? { cluster: c.name } : {}) }).where(eq(users.id, u.id))
+    }
+    await db.insert(settings).values({ key: 'dashboard_v1', value: '1' }).onConflictDoNothing()
   }
 
   // Win-probability weightage: starting values for anything that has none yet (admin changes are kept).

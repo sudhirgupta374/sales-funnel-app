@@ -1,5 +1,5 @@
 import { Link, Outlet, createFileRoute, redirect, useRouter } from '@tanstack/react-router'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { MenuContext } from '../components/PageHead.tsx'
 import { getMetaFn, getSession, logoutFn } from '../lib/api.ts'
 import { useMeta } from '../lib/session.ts'
@@ -27,6 +27,15 @@ const DIRECTORIES = COMPANY_KIND_KEYS.map((k) => [`/companies/${k}`, COMPANY_KIN
 const ADMIN: [string, string][] = [['/admin', 'Team & settings']]
 
 function AppLayout() {
+  // Scrolling over a focused number box shouldn't change its value: let the page scroll instead
+  useEffect(() => {
+    const onWheel = (e: WheelEvent) => {
+      const t = e.target as HTMLInputElement | null
+      if (t?.tagName === 'INPUT' && t.type === 'number' && document.activeElement === t) t.blur()
+    }
+    document.addEventListener('wheel', onWheel, { passive: true })
+    return () => document.removeEventListener('wheel', onWheel)
+  }, [])
   const meta = useMeta()
   const router = useRouter()
   const [open, setOpen] = useState(false)
