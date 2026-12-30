@@ -1,7 +1,7 @@
 import { createFileRoute, useNavigate, useRouter } from '@tanstack/react-router'
 import { useEffect, useState } from 'react'
 import { PageHead } from '../../components/PageHead.tsx'
-import { Badge, ErrorBox, Field, ListToolbar, Loading, Modal, Table, fmtDate, fmtNum, useFeedback, useSubmit } from '../../components/ui.tsx'
+import { Badge, ErrorBox, Field, ListToolbar, Loading, Modal, Table, fmtDate, fmtNum, useFeedback, useFitToScreen, useSubmit } from '../../components/ui.tsx'
 import { addProductFn, listAuditFn, saveWeightsFn, reviewProductFn, saveMasterFn, saveProductFn, setMasterActiveFn, similarProductsFn } from '../../lib/api.ts'
 import { SimilarWarning, useSimilar } from '../../components/Companies.tsx'
 import { CompetitorDialog } from '../../components/OpportunityForm.tsx'
@@ -35,11 +35,11 @@ function Masters() {
     ? [['structure', 'Sales structure'], ...MASTER_KIND_KEYS.map((k) => [k, MASTER_KINDS[k].label] as [Tab, string]), ['probability', 'Win probability'], ['products', `Products${pending ? ` (${pending} to approve)` : ''}`], ['history', 'Change history']]
     : [['products', 'Products'], ['competitor', 'Competitors']]
   const tab = (tabs.some(([k]) => k === raw) ? raw : tabs[0][0]) as Tab
+  const tabsRef = useFitToScreen<HTMLElement>()
   return (
     <div>
-      <PageHead title="Masters" />
       <div className="master-layout">
-        <nav className="master-tabs" aria-label="Masters">
+        <nav className="master-tabs" aria-label="Masters" ref={tabsRef}>
           {tabs.map(([k, label]) => (
             <button key={k} type="button" className={tab === k ? 'active' : ''} onClick={() => navigate({ search: { tab: k }, replace: true })}>{label}</button>
           ))}
@@ -73,14 +73,12 @@ function MasterList({ kind }: { kind: MasterKind }) {
   const shownRows = admin ? rows : rows.filter((r) => r.active)
   return (
     <div>
-      <div className="page-head">
-        <h2 style={{ margin: 0 }}>{def.label}</h2>
+      <PageHead title={`Masters · ${def.label}`}
+        info={[def.hint, !admin && kind === 'competitor' ? 'Anyone can add a competitor (similar names are flagged first). Only admins can rename or deactivate them.' : ''].filter(Boolean).join(' ') || undefined}>
         {admin ? <button type="button" className="primary" onClick={() => setEditing({})}>+ Add {def.one}</button>
           : kind === 'competitor' ? <button type="button" className="primary" onClick={() => setAddingComp(true)}>+ Add competitor</button> : null}
-      </div>
-      {!admin && kind === 'competitor' ? <p className="muted">Anyone can add a competitor (similar names are flagged first). Only admins can rename or deactivate them.</p> : null}
+      </PageHead>
       {addingComp ? <CompetitorDialog onClose={() => setAddingComp(false)} onCreated={() => router.invalidate()} /> : null}
-      {def.hint ? <p className="muted">{def.hint}</p> : null}
       <Table rows={shownRows} empty="Nothing here yet." search={{ placeholder: `Search ${def.label.toLowerCase()}…`, text: (r) => [r.name, tagLabel(r.tag ?? '')].join(' ') }} columns={[
         { label: 'Name', render: (r) => <div><strong>{r.name}</strong>{r.locked ? <> <Badge text="Fixed" kind="muted" /></> : null}</div> },
         parent ? { label: cap(MASTER_KINDS[parent].one), render: (r) => masterName(meta, r.parentId) } : null,
@@ -161,14 +159,11 @@ function Products() {
   }
   return (
     <div>
-      <div className="page-head">
-        <h2 style={{ margin: 0 }}>Products ({visible.length})</h2>
+      <PageHead title={`Masters · Products (${visible.length})`}
+        info={'Prices are the tentative list prices. The price per unit is the default on new product lines (salespeople can change it per line); quantities round up to whole packs.'
+          + (admin ? '' : ' Products you add are checked against similar names and wait for an admin’s approval before they can be used.')}>
         <button type="button" className="primary" onClick={() => (admin ? setEditing({}) : setAdding(true))}>+ Add product</button>
-      </div>
-      <p className="muted">
-        Prices are the tentative list prices. The price per unit is the default on new product lines (salespeople can change it per line); quantities round up to whole packs.
-        {admin ? '' : ' Products you add are checked against similar names and wait for an admin’s approval before they can be used.'}
-      </p>
+      </PageHead>
       {admin && pending.length ? (
         <div className="card section pending-card">
           <h3>Waiting for approval ({pending.length})</h3>
@@ -301,8 +296,7 @@ function History() {
   }
   return (
     <div>
-      <h2>Change history</h2>
-      <p className="muted">The latest 300 changes to masters, directories, contacts and products.</p>
+      <PageHead title="Masters · Change history" info="The latest 300 changes to masters, directories, contacts and products." />
       <Table rows={rows} empty="No changes recorded yet." search={{ placeholder: 'Search who, what…', text: (r) => [r.userName, r.label, r.changes].join(' ') }} columns={[
         { label: 'When', render: (r) => fmtDate(r.at) },
         { label: 'Who', render: (r) => r.userName ?? '–' },
@@ -341,11 +335,8 @@ function WeightsEditor() {
   const groups = [...new Set(FACTORS.map((f) => f.group))]
   return (
     <div>
-      <div className="page-head"><h2 style={{ margin: 0 }}>Win probability</h2></div>
-      <p className="muted">
-        Each open opportunity starts from its sales status’s base %, then the points below are added or taken away.
-        The total is shown as one of three levels: <strong>10% Low</strong> (under 20), <strong>30% Medium</strong> (20 to under 50) and <strong>70% High</strong> (50 or more).
-      </p>
+      <PageHead title="Masters · Win probability"
+        info="Each open opportunity starts from its sales status’s base %, then the points below are added or taken away. The total is shown as one of three levels: 10% Low (under 20), 30% Medium (20 to under 50) and 70% High (50 or more)." />
       <div className="grid two">
         <div className="card">
           <h3>Base % by sales status</h3>

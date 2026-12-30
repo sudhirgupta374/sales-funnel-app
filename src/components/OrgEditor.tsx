@@ -2,6 +2,7 @@
 // feed the reports. Moving an entry moves everything under it, and the people placed there.
 import { useRouter } from '@tanstack/react-router'
 import { useMemo, useState } from 'react'
+import { PageHead } from './PageHead.tsx'
 import { Badge, ErrorBox, Field, ListToolbar, Modal, SearchSelect, matchesSearch, useFeedback, useSubmit } from './ui.tsx'
 import { deleteOrgLevelFn, moveOrgLevelFn, saveOrgLevelFn, saveOrgSettingsFn, saveOrgUnitFn, setOrgUnitActiveFn } from '../lib/api.ts'
 import { useMeta } from '../lib/session.ts'
@@ -63,10 +64,9 @@ export function OrgEditor() {
   const top = org.levels[0]
   return (
     <div>
-      <div className="page-head">
-        <h2 style={{ margin: 0 }}>Sales structure</h2>
+      <PageHead title="Masters · Sales structure">
         {top ? <button type="button" className="primary" onClick={() => setEditing({ parent: null, levelId: top.id })}>+ Add {top.name.toLowerCase()}</button> : null}
-      </div>
+      </PageHead>
 
       <div className="card org-levels">
         <strong>Levels</strong>

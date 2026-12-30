@@ -500,6 +500,26 @@ export function FiltersButton({ open, onToggle, count }: { open: boolean; onTogg
 }
 
 
+/** Keeps an element (e.g. a side menu) no taller than the screen space below its top, so it scrolls on its own to its last entry. */
+export function useFitToScreen<E extends HTMLElement>(margin = 16) {
+  const ref = useRef<E>(null)
+  useEffect(() => {
+    const el = ref.current
+    if (!el) return
+    const fit = () => {
+      if (getComputedStyle(el).position !== 'sticky') { el.style.maxHeight = ''; return } // small screens: menu wraps on top
+      el.style.maxHeight = `${Math.max(200, Math.round(window.innerHeight - Math.max(el.getBoundingClientRect().top, 0) - margin))}px`
+    }
+    fit()
+    const watch = new MutationObserver(() => setTimeout(fit, 220)) // the toolbar hiding / showing moves things
+    watch.observe(document.body, { attributes: true, attributeFilter: ['class'] })
+    window.addEventListener('resize', fit)
+    window.addEventListener('scroll', fit, { passive: true })
+    return () => { watch.disconnect(); window.removeEventListener('resize', fit); window.removeEventListener('scroll', fit) }
+  }, [])
+  return ref
+}
+
 /**
  * A list's table scrolls inside its own box that fits the screen, so the column headers (and the total row) stay in view.
  * Scrolling down hides the toolbar rows (search, Filters…) for more room; scrolling up brings them back.
