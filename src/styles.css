@@ -215,13 +215,14 @@ table.lines .hint { font-size: 11px; color: var(--muted); }
 
 /* masters */
 .master-layout { display: grid; grid-template-columns: 220px 1fr; gap: 20px; align-items: start; }
-.master-tabs { display: flex; flex-direction: column; gap: 2px; position: sticky; top: 12px; }
+/* the list of masters stays in view and scrolls on its own, separately from the long lists (e.g. Products) beside it */
+.master-tabs { display: flex; flex-direction: column; gap: 2px; position: sticky; top: 12px; max-height: calc(100vh - 24px); overflow-y: auto; overscroll-behavior: contain; }
 .master-tabs button { border: 0; background: none; justify-content: flex-start; text-align: left; padding: 7px 10px; }
 .master-tabs button.active { background: var(--accent-soft); color: var(--accent); }
 .master-body { min-width: 0; }
 @media (max-width: 860px) {
   .master-layout { grid-template-columns: 1fr; }
-  .master-tabs { flex-direction: row; flex-wrap: wrap; position: static; }
+  .master-tabs { flex-direction: row; flex-wrap: wrap; position: static; max-height: none; overflow: visible; }
 }
 
 /* contacts */
