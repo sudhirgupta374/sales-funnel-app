@@ -70,6 +70,15 @@ h3 { font-size: 14px; margin: 0 0 8px; color: var(--muted); text-transform: uppe
 .sidebar .spacer { flex: 1; }
 .who { padding: 10px; border-top: 1px solid var(--border); font-size: 13px; }
 .who .role { color: var(--muted); text-transform: capitalize; }
+.who-links { margin-top: 8px; display: flex; gap: 16px; align-items: center; }
+.who-links a, .who-links button.link { font: inherit; font-size: 13px; min-height: 0; padding: 0; line-height: 1.4; }
+@media (max-width: 640px) {
+  .who { font-size: 15px; }
+  .who-links { gap: 10px; margin-top: 12px; }
+  .who-links a, .who-links button.link { flex: 1; font-size: 15px; font-weight: 500; min-height: 44px; display: inline-flex; align-items: center; justify-content: center;
+    border: 1px solid var(--border); border-radius: 8px; background: var(--surface); }
+  .who-links button.link { color: var(--bad); }
+}
 .main { padding: 24px 28px 60px; min-width: 0; }
 .page-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 18px; }
 .page-head .actions { display: flex; gap: 8px; flex-wrap: wrap; }

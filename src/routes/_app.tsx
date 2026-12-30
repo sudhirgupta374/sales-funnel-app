@@ -65,7 +65,7 @@ function AppLayout() {
         <div className="who">
           <div><strong>{meta.user.name}</strong></div>
           <div className="role">{[meta.user.role, meta.user.territory || meta.user.cluster].filter(Boolean).join(' · ')}</div>
-          <div style={{ marginTop: 8, display: 'flex', gap: 12 }}>
+          <div className="who-links">
             <Link to="/me" onClick={() => setOpen(false)}>My account</Link>
             <button type="button" className="link" onClick={logout}>Sign out</button>
           </div>
