@@ -56,7 +56,7 @@ function Projects() {
         <a className="btn" href={`/api/export/open-log?${new URLSearchParams(Object.entries(serverFilters)
           .filter(([, v]) => v !== undefined).map(([k, v]) => [k, String(v)])).toString()}`}
           title="Sheet 1: open opportunities · Sheet 2: won & lost — in the sales-log layout, following the Filters panel">Export log</a>
-        <Link className="btn primary" to="/projects/new">+ New project</Link>
+        <Link className="btn primary" to="/projects/new">+ New<span className="phone-hide"> project</span></Link>
       </PageHead>
       <ListToolbar search={{ id: 'project-q', value: q, onChange: setQ, placeholder: 'Search code, project, account, contact…' }}
         summary={<>{plural(rows.length, 'project')} · open value {fmtL(openValue)}</>}>

@@ -39,7 +39,7 @@ function MustWin() {
   return (
     <div>
       <PageHead title="Must-win projects" info={`Up to ${limit} projects per cluster. A project leaves the list automatically when it has no open opportunity left.`}>
-        <button type="button" className="primary" disabled={!candidates.length} onClick={() => setAdding(true)}>+ Add project</button>
+        <button type="button" className="primary" disabled={!candidates.length} onClick={() => setAdding(true)}>+ Add<span className="phone-hide"> project</span></button>
       </PageHead>
       <ListToolbar search={{ value: q, onChange: setQ, placeholder: 'Search project, account, owner…' }}
         summary={q ? `${shown.length} of ${mustWin.length}` : `${mustWin.length} ${mustWin.length === 1 ? 'project' : 'projects'}`} />

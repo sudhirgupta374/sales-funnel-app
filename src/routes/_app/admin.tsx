@@ -37,7 +37,7 @@ function Admin() {
   return (
     <div>
       <PageHead title="Team & settings">
-        <button type="button" className="primary" onClick={() => setEditing({})}>+ Add team member</button>
+        <button type="button" className="primary" onClick={() => setEditing({})}>+ Add<span className="phone-hide"> team member</span></button>
       </PageHead>
       <div className="section">
         <h2>Team</h2>

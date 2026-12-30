@@ -4,7 +4,7 @@
 // (see useTableState), so it survives going into a record and coming back.
 import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
-import { ListToolbar, MonthPicker, fmtMonth, fmtNum, matchesSearch, useListScroll } from './ui.tsx'
+import { ListToolbar, MonthPicker, SortIcon, fmtMonth, fmtNum, matchesSearch, useListScroll } from './ui.tsx'
 export { matchesSearch }
 
 export interface DColumn<T> {
@@ -60,6 +60,13 @@ export function DataTable<T extends { id?: number | string }>({ columns, rows, o
   // Phones: the column headers aren't shown, so sorting and filtering go through one "Sort & filter" button
   const tools = cols.filter((c) => c.sort || c.filter)
   const [picker, setPicker] = useState<HTMLElement | null>(null)
+  const ownToolbar = !!(search || toolbar || summary)
+  const [pageToolbar, setPageToolbar] = useState<HTMLElement | null>(null)
+  useLayoutEffect(() => {
+    if (ownToolbar) return
+    const el = wrap.current?.parentElement?.querySelector<HTMLElement>(':scope > .list-toolbar, :scope > * > .list-toolbar')
+    setPageToolbar(el ?? null)
+  }, [ownToolbar])
   const [inner, setInner] = useState<TableState>({})
   const state = outer ?? inner
   const setState = (s: TableState) => (onState ? onState(s) : setInner(s))
@@ -98,24 +105,23 @@ export function DataTable<T extends { id?: number | string }>({ columns, rows, o
     setState({ ...state, sort: key, dir: state.sort === key && state.dir !== 'desc' ? 'desc' : 'asc' })
 
   const menuCol = menu ? cols.find((c) => c.key === menu.key) : undefined
+  const sortButton = (
+    <button type="button" className="phone-only tb-btn" aria-expanded={!!picker} aria-label="Sort and filter by column" title="Sort and filter by column"
+      onClick={(e) => setPicker(picker ? null : e.currentTarget)}>
+      <SortIcon />{activeCount || state.sort ? <span className="count">{activeCount || '•'}</span> : null}
+    </button>
+  )
   return (
     <>
       {search || toolbar || summary ? (
         <ListToolbar search={search ? { value: state.q ?? '', placeholder: search, onChange: (q) => setState({ ...state, q: q || undefined }) } : undefined}
           summary={state.q || activeCount ? `${shown.length} of ${rows.length}` : summary}>
           {toolbar}
-          {tools.length ? (
-            <button type="button" className="phone-only" aria-expanded={!!picker} onClick={(e) => setPicker(picker ? null : e.currentTarget)}>
-              Sort &amp; filter{activeCount ? <span className="count">{activeCount}</span> : null} ▾
-            </button>
-          ) : null}
+          {tools.length ? sortButton : null}
         </ListToolbar>
       ) : tools.length ? (
-        <div className="phone-only phone-sort-row">
-          <button type="button" aria-expanded={!!picker} onClick={(e) => setPicker(picker ? null : e.currentTarget)}>
-            Sort &amp; filter{activeCount ? <span className="count">{activeCount}</span> : null} ▾
-          </button>
-        </div>
+        // the page draws its own toolbar (above): the Sort button goes into it, so search, filter and sort share one row
+        pageToolbar ? createPortal(sortButton, pageToolbar) : <div className="phone-only phone-sort-row">{sortButton}</div>
       ) : null}
       {picker ? (
         <ColumnPicker anchor={picker} onClose={() => setPicker(null)} items={tools.map((c) => ({

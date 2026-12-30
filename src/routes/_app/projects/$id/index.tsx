@@ -99,7 +99,7 @@ function ProjectPage() {
       <div className="section">
         <div className="section-head">
           <h2>Opportunities</h2>
-          {p.dropped ? null : <button type="button" className="primary" onClick={() => setDialog('opportunity')}>+ Add opportunity</button>}
+          {p.dropped ? null : <button type="button" className="primary" onClick={() => setDialog('opportunity')}>+ <span className="phone-hide">Add </span>Opportunity</button>}
         </div>
         <Opportunities project={p} onRow={(id) => navigate({ to: '/opportunities/$id', params: { id } })} />
       </div>

@@ -58,7 +58,7 @@ h3 { font-size: 14px; margin: 0 0 8px; color: var(--muted); text-transform: uppe
 .shell { display: grid; grid-template-columns: 220px 1fr; min-height: 100vh; }
 .sidebar {
   background: var(--surface); border-right: 1px solid var(--border); padding: 16px 12px;
-  position: sticky; top: 0; height: 100vh; display: flex; flex-direction: column; gap: 4px;
+  position: sticky; top: 0; height: 100vh; height: 100dvh; display: flex; flex-direction: column; gap: 4px;
 }
 .brand { font-weight: 700; font-size: 16px; padding: 4px 10px 16px; }
 .brand small { display: block; font-weight: 400; color: var(--muted); font-size: 12px; }
@@ -77,7 +77,10 @@ h3 { font-size: 14px; margin: 0 0 8px; color: var(--muted); text-transform: uppe
 
 @media (max-width: 860px) {
   .shell { grid-template-columns: 1fr; }
-  .sidebar { position: fixed; inset: 0 30% 0 0; z-index: 30; transform: translateX(-105%); transition: transform .2s; box-shadow: var(--shadow); }
+  /* phones: the menu fits the visible screen (above the browser's own toolbar), so My account and Sign out are always reachable */
+  .sidebar { position: fixed; inset: 0 30% 0 0; z-index: 30; transform: translateX(-105%); transition: transform .2s; box-shadow: var(--shadow);
+    height: auto; max-height: 100dvh; overflow-y: auto; overscroll-behavior: contain;
+    padding-top: calc(16px + env(safe-area-inset-top)); padding-bottom: calc(16px + env(safe-area-inset-bottom)); }
   .shell.nav-open .sidebar { transform: none; }
   .main { padding: 16px; }
   .menu-btn { display: inline-flex; }
@@ -558,4 +561,27 @@ html.modal-open, html.modal-open body { overflow: hidden; }
   .modal .form-actions.pinned { position: fixed; left: 0; right: 0; bottom: 0; z-index: 60; margin: 0; padding: 10px 16px calc(10px + env(safe-area-inset-bottom));
     background: var(--bg); border-top: 1px solid var(--border); box-shadow: 0 -4px 12px rgba(0,0,0,.06); }
   .modal.has-pinned { padding-bottom: 96px; }
+}
+.phone-hide { display: inline; }
+@media (max-width: 640px) {
+  .phone-hide { display: none; }
+}
+.tb-icon { width: 18px; height: 18px; flex: none; }
+.tb-btn { gap: 6px; }
+@media (max-width: 640px) {
+  /* list toolbar on phones: [search ……][filter][sort] on one row; the count / value and page links on a thin line under it */
+  .list-toolbar { gap: 8px; align-items: center; }
+  .list-toolbar .field.search { flex: 1 1 0; width: auto !important; min-width: 0; order: 0; }
+  .list-toolbar > button, .list-toolbar > .btn { order: 1; flex: none; }
+  .list-toolbar .tb-btn { width: 44px; min-width: 44px; padding: 0; justify-content: center; position: relative; }
+  .list-toolbar .tb-btn .count { position: absolute; top: -6px; right: -6px; }
+  .list-toolbar::before { content: ''; order: 2; flex-basis: 100%; height: 0; } /* line break: links and the summary go under the search row */
+  .list-toolbar > a, .list-toolbar > .check-inline { order: 3; font-size: 13px; }
+  .list-toolbar .toolbar-summary { order: 4; font-size: 13px; margin: 0 0 0 auto; }
+  .list-toolbar:not(:has(> a, > .check-inline)) .toolbar-summary { margin-left: 0; }
+  .list-toolbar { row-gap: 4px; }
+}
+@media (max-width: 640px) {
+  input[type="checkbox"], input[type="radio"] { min-height: 0; }
+  .list-toolbar .check-inline { min-height: 0; }
 }

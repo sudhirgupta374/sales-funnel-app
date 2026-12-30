@@ -75,8 +75,8 @@ function MasterList({ kind }: { kind: MasterKind }) {
     <div>
       <PageHead title={`Masters · ${def.label}`}
         info={[def.hint, !admin && kind === 'competitor' ? 'Anyone can add a competitor (similar names are flagged first). Only admins can rename or deactivate them.' : ''].filter(Boolean).join(' ') || undefined}>
-        {admin ? <button type="button" className="primary" onClick={() => setEditing({})}>+ Add {def.one}</button>
-          : kind === 'competitor' ? <button type="button" className="primary" onClick={() => setAddingComp(true)}>+ Add competitor</button> : null}
+        {admin ? <button type="button" className="primary" onClick={() => setEditing({})}>+ Add<span className="phone-hide"> {def.one}</span></button>
+          : kind === 'competitor' ? <button type="button" className="primary" onClick={() => setAddingComp(true)}>+ Add<span className="phone-hide"> competitor</span></button> : null}
       </PageHead>
       {addingComp ? <CompetitorDialog onClose={() => setAddingComp(false)} onCreated={() => router.invalidate()} /> : null}
       <Table rows={shownRows} empty="Nothing here yet." search={{ placeholder: `Search ${def.label.toLowerCase()}…`, text: (r) => [r.name, tagLabel(r.tag ?? '')].join(' ') }} columns={[
@@ -162,7 +162,7 @@ function Products() {
       <PageHead title={`Masters · Products (${visible.length})`}
         info={'Prices are the tentative list prices. The price per unit is the default on new product lines (salespeople can change it per line); quantities round up to whole packs.'
           + (admin ? '' : ' Products you add are checked against similar names and wait for an admin’s approval before they can be used.')}>
-        <button type="button" className="primary" onClick={() => (admin ? setEditing({}) : setAdding(true))}>+ Add product</button>
+        <button type="button" className="primary" onClick={() => (admin ? setEditing({}) : setAdding(true))}>+ Add<span className="phone-hide"> product</span></button>
       </PageHead>
       {admin && pending.length ? (
         <div className="card section pending-card">

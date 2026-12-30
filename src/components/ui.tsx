@@ -527,11 +527,19 @@ export function ListToolbar({ search, children, summary }: {
   )
 }
 
+/** Small line icons for the list toolbars (phones show only the icon). */
+export const FilterIcon = () => (
+  <svg className="tb-icon" viewBox="0 0 20 20" aria-hidden="true"><path d="M3 4h14l-5.5 6.5V16l-3 1.5v-7z" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinejoin="round" /></svg>
+)
+export const SortIcon = () => (
+  <svg className="tb-icon" viewBox="0 0 20 20" aria-hidden="true"><path d="M6 15V4M3 7l3-3 3 3M14 5v11M11 13l3 3 3-3" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" /></svg>
+)
+
 /** The "Filters" button that opens a list's filter panel. */
 export function FiltersButton({ open, onToggle, count }: { open: boolean; onToggle: () => void; count: number }) {
   return (
-    <button type="button" onClick={onToggle} aria-expanded={open}>
-      Filters{count ? <span className="count">{count}</span> : null} {open ? '▴' : '▾'}
+    <button type="button" className="tb-btn" onClick={onToggle} aria-expanded={open} aria-label="Filters" title="Filters">
+      <FilterIcon /><span className="phone-hide">Filters</span>{count ? <span className="count">{count}</span> : null}<span className="phone-hide"> {open ? '▴' : '▾'}</span>
     </button>
   )
 }

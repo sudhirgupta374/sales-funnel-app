@@ -65,7 +65,7 @@ export function OrgEditor() {
   return (
     <div>
       <PageHead title="Masters · Sales structure">
-        {top ? <button type="button" className="primary" onClick={() => setEditing({ parent: null, levelId: top.id })}>+ Add {top.name.toLowerCase()}</button> : null}
+        {top ? <button type="button" className="primary" onClick={() => setEditing({ parent: null, levelId: top.id })}>+ Add<span className="phone-hide"> {top.name.toLowerCase()}</span></button> : null}
       </PageHead>
 
       <div className="card org-levels">

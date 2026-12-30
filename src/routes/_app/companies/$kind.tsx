@@ -48,7 +48,7 @@ function Directory() {
   return (
     <div>
       <PageHead title={def.label} info={`Anyone can add a ${def.one} and its contacts. ${admin ? 'As an admin you can edit and deactivate entries.' : 'Only admins can edit or deactivate entries.'}`}>
-        <button type="button" className="primary" onClick={() => setAdding(true)}>+ New {def.one}</button>
+        <button type="button" className="primary" onClick={() => setAdding(true)}>+ New<span className="phone-hide"> {def.one}</span></button>
       </PageHead>
       <ListToolbar search={{ value: q, onChange: setQ, placeholder: `Search ${def.label.toLowerCase()}, code, city, SAP code…` }}
         summary={needle || showInactive ? `${shown.length} of ${rows.length}` : `${shown.length} ${shown.length === 1 ? def.one : def.label.toLowerCase()}`}>
