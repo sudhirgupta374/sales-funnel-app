@@ -1,5 +1,6 @@
 import { Link, createFileRoute, notFound } from '@tanstack/react-router'
 import { PageHead } from '../../../../components/PageHead.tsx'
+import { PhoneLinks } from '../../../../components/ui.tsx'
 import { getProjectContactsFn } from '../../../../lib/api.ts'
 import { parseIdParam, stringifyIdParam } from '../../../../lib/schemas.ts'
 import type { CompanyKind } from '../../../../lib/masters.ts'
@@ -35,7 +36,7 @@ function ProjectContacts() {
                   {c.contacts.map((p) => (
                     <li key={p.id}>
                       <strong>{p.name}</strong>{p.designation ? <span className="muted"> · {p.designation}</span> : null}
-                      <div>{p.phone ? <a href={`tel:${p.phone}`}>{p.phone}</a> : null}{p.phone && p.email ? ' · ' : ''}{p.email ? <a href={`mailto:${p.email}`}>{p.email}</a> : null}</div>
+                      <div>{p.phone ? <PhoneLinks phone={p.phone} /> : null}{p.phone && p.email ? ' · ' : ''}{p.email ? <a href={`mailto:${p.email}`}>{p.email}</a> : null}</div>
                     </li>
                   ))}
                 </ul>

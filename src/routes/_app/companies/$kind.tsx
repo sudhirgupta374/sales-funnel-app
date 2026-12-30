@@ -4,7 +4,7 @@ import { z } from 'zod'
 import { CompanyCreateDialog, companyFields } from '../../../components/Companies.tsx'
 import { DataTable, parseTableState, stringifyTableState, type TableState } from '../../../components/DataTable.tsx'
 import { PageHead } from '../../../components/PageHead.tsx'
-import { Badge, ErrorBox, Field, ListToolbar, Loading, Modal, Table, fmtDate, fmtNum, useFeedback, useSubmit } from '../../../components/ui.tsx'
+import { Badge, ErrorBox, Field, ListToolbar, Loading, Modal, PhoneLinks, Table, fmtDate, fmtNum, useFeedback, useSubmit } from '../../../components/ui.tsx'
 import { deleteContactFn, getCompanyFn, listCompaniesFn, saveContactFn, updateCompanyFn } from '../../../lib/api.ts'
 import { COMPANY_KINDS, type CompanyKind } from '../../../lib/masters.ts'
 import { masterName, useIsAdmin, useMeta } from '../../../lib/session.ts'
@@ -118,7 +118,7 @@ function CompanyDialog({ id, onClose, onChanged }: { id: number; onClose: () => 
         <Table rows={company.contacts} onRow={setContact} columns={[
           { label: 'Name', render: (c) => <strong>{c.name}</strong> },
           { label: 'Designation', render: (c) => c.designation },
-          { label: 'Phone', render: (c) => c.phone },
+          { label: 'Phone', render: (c) => <PhoneLinks phone={c.phone} /> },
           { label: 'Email', render: (c) => c.email },
         ]} />
       ) : <p className="muted">No contacts yet.</p>}

@@ -5,7 +5,7 @@ import type { CompanyOption } from '../../../../components/Companies.tsx'
 import { OpportunityForm } from '../../../../components/OpportunityForm.tsx'
 import { PageHead } from '../../../../components/PageHead.tsx'
 import { ProjectForm } from '../../../../components/ProjectForm.tsx'
-import { Badge, Drawer, ErrorBox, Field, Loading, Modal, ProbBadge, Table, fmtDate, fmtL, fmtMonth, fmtNum, thisMonth, useFeedback, useSubmit } from '../../../../components/ui.tsx'
+import { Badge, Drawer, ErrorBox, Field, Loading, Modal, PhoneLinks, ProbBadge, Table, fmtDate, fmtL, fmtMonth, fmtNum, thisMonth, useFeedback, useSubmit } from '../../../../components/ui.tsx'
 import { DeleteDialog } from '../../../../components/DeleteDialog.tsx'
 import { deleteProjectFn, dropProjectFn, getProjectFn, listCompanyOptionsFn, restoreProjectFn } from '../../../../lib/api.ts'
 import { STAGE_LABEL } from '../../../../lib/masters.ts'
@@ -58,7 +58,7 @@ function ProjectPage() {
     ['Architect', p.architectName], ['PMC', p.pmcName],
     ['EPC / Civil contractor', p.epcName],
     ['Location', [p.location, p.city, p.state].filter(Boolean).join(', ')],
-    ['Key contact', [p.contactName, p.contactPhone].filter(Boolean).join(' · ')], ['Last updated', fmtDate(p.updatedAt)],
+    ['Key contact', <>{p.contactName}{p.contactName && p.contactPhone ? ' · ' : ''}<PhoneLinks phone={p.contactPhone} /></>], ['Last updated', fmtDate(p.updatedAt)],
   ]
 
   return (

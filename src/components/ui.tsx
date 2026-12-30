@@ -430,7 +430,26 @@ export function ErrorBox({ error }: { error: string | null }) {
   return error ? <div className="error-box" role="alert">{error}</div> : null
 }
 
-export const errorMessage = (e: unknown) => (e instanceof Error ? e.message : String(e))
+const NO_CONNECTION = 'No connection. Check your signal or Wi-Fi and try again; nothing was saved.'
+const isNetworkError = (msg: string) => /failed to fetch|networkerror|load failed|network request failed|err_internet_disconnected/i.test(msg)
+export const errorMessage = (e: unknown) => {
+  const msg = e instanceof Error ? e.message : String(e)
+  return isNetworkError(msg) || (typeof navigator !== 'undefined' && navigator.onLine === false) ? NO_CONNECTION : msg
+}
+
+/** A bar at the bottom of the screen while the phone / computer is offline; also registers the service worker (home-screen app). */
+export function ConnectionBanner() {
+  const [offline, setOffline] = useState(false)
+  useEffect(() => {
+    const update = () => setOffline(!navigator.onLine)
+    update()
+    window.addEventListener('online', update)
+    window.addEventListener('offline', update)
+    if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('/sw.js').catch(() => {})
+    return () => { window.removeEventListener('online', update); window.removeEventListener('offline', update) }
+  }, [])
+  return offline ? <div className="offline-bar" role="status">📶 No connection. The app needs the internet; changes can’t be saved until you’re back online.</div> : null
+}
 
 // Wraps a form submit: prevents default, tracks busy state and error text.
 export function useSubmit(action: (data: Record<string, unknown>, form: HTMLFormElement) => Promise<unknown>) {
@@ -450,6 +469,24 @@ export function useSubmit(action: (data: Record<string, unknown>, form: HTMLForm
     }
   }
   return { busy, error, setError, onSubmit }
+}
+
+// ---------- phone numbers ----------
+/** WhatsApp link for an Indian number (10 digits get the 91 country code). */
+export const whatsappUrl = (phone: string) => {
+  const d = phone.replace(/\D/g, '').replace(/^0+/, '')
+  return d ? `https://wa.me/${d.length === 10 ? `91${d}` : d}` : ''
+}
+/** A phone number you can tap to call, with a WhatsApp link next to it. */
+export function PhoneLinks({ phone }: { phone?: string | null }) {
+  if (!phone?.trim()) return null
+  const wa = whatsappUrl(phone)
+  return (
+    <span className="phone-links">
+      <a href={`tel:${phone.replace(/[^\d+]/g, '')}`} onClick={(e) => e.stopPropagation()}>{phone}</a>
+      {wa ? <a href={wa} target="_blank" rel="noreferrer" className="wa" title="WhatsApp" onClick={(e) => e.stopPropagation()}>WhatsApp</a> : null}
+    </span>
+  )
 }
 
 // ---------- table ----------
@@ -528,7 +565,7 @@ export function useListScroll(shown = true) {
   const ref = useRef<HTMLDivElement>(null)
   useEffect(() => {
     const el = ref.current
-    if (!el || el.closest('.modal')) return
+    if (!el || el.closest('.modal') || window.matchMedia('(max-width: 640px)').matches) return // phones: the page scrolls, lists are cards
     const fit = () => {
       const room = window.innerHeight - Math.max(el.getBoundingClientRect().top, 0) - 16
       el.style.maxHeight = `${Math.max(320, Math.round(room))}px`
@@ -604,7 +641,7 @@ export function Table<T extends { id?: number | string }>({ columns, rows: all, 
   if (!rows.length) return <>{box}<div className="table-wrap"><div className="empty">{all.length ? 'Nothing matches the search.' : empty}</div></div></>
   return (
     <>{box}
-    <div className="table-wrap" ref={wrap}>
+    <div className="table-wrap list" ref={wrap}>
       <table>
         <thead><tr>{cols.map((c, i) => <th key={i} className={c.num ? 'num' : ''}>{c.label}</th>)}</tr></thead>
         <tbody>
@@ -612,11 +649,11 @@ export function Table<T extends { id?: number | string }>({ columns, rows: all, 
             <tr key={r.id ?? ri} className={onRow ? 'clickable' : ''} tabIndex={onRow ? 0 : undefined}
               onClick={onRow ? () => onRow(r) : undefined}
               onKeyDown={onRow ? (e) => { if (e.key === 'Enter') onRow(r) } : undefined}>
-              {cols.map((c, i) => <td key={i} className={c.num ? 'num' : ''}>{c.render(r)}</td>)}
+              {cols.map((c, i) => <td key={i} className={c.num ? 'num' : ''} data-label={c.label}>{c.render(r)}</td>)}
             </tr>
           ))}
         </tbody>
-        {footer ? <tfoot><tr>{cols.map((c, i) => <td key={i} className={c.num ? 'num' : ''}>{c.footer ?? ''}</td>)}</tr></tfoot> : null}
+        {footer ? <tfoot><tr>{cols.map((c, i) => <td key={i} className={c.num ? 'num' : ''} data-label={c.footer ? c.label : ''}>{c.footer ?? ''}</td>)}</tr></tfoot> : null}
       </table>
     </div>
     </>
@@ -665,7 +702,7 @@ export function FeedbackProvider({ children }: { children: ReactNode }) {
   const [ask, setAsk] = useState<{ message: string; ok: string; resolve: (v: boolean) => void } | null>(null)
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined)
   const toast = useCallback((message: string, kind: '' | 'error' = '') => {
-    setToast({ message, kind })
+    setToast({ message: kind === 'error' ? errorMessage(new Error(message)) : message, kind })
     clearTimeout(timer.current)
     timer.current = setTimeout(() => setToast(null), kind === 'error' ? 5000 : 2500)
   }, [])

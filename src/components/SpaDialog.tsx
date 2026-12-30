@@ -11,6 +11,20 @@ type Draft = Awaited<ReturnType<typeof spaDraftFn>>
 type Revision = Awaited<ReturnType<typeof listSpasFn>>[number]
 
 const download = (id: number) => { window.location.href = `/api/export/spa-${id}.xlsx` }
+/** Can this device share files (phones: WhatsApp, email…)? */
+const canShareFiles = () => typeof navigator !== 'undefined' && typeof navigator.canShare === 'function'
+  && navigator.canShare({ files: [new File([''], 'x.xlsx', { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' })] })
+/** Opens the phone's share sheet with the SPA's Excel file attached (falls back to downloading it). */
+async function share(id: number) {
+  const res = await fetch(`/api/export/spa-${id}.xlsx`, { credentials: 'same-origin' })
+  if (!res.ok) throw new Error(res.status === 401 ? 'Please sign in again' : 'The SPA could not be loaded')
+  const cd = res.headers.get('Content-Disposition') ?? ''
+  const name = decodeURIComponent(/filename\*=UTF-8''([^;]+)/.exec(cd)?.[1] ?? '') || `SPA-${id}.xlsx`
+  const file = new File([await res.blob()], name, { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' })
+  if (canShareFiles()) {
+    try { await navigator.share({ files: [file], title: name.replace(/\.xlsx$/, '') }) } catch (e) { if ((e as Error).name !== 'AbortError') throw e }
+  } else download(id)
+}
 
 /** YYYY-MM-DD plus n months (the 31st becomes the month's last day), as on the server. */
 const plusMonths = (day: string, n: number) => {
@@ -43,13 +57,20 @@ export function SpaDialog({ opportunityId, onClose }: { opportunityId: number; o
     .map((c) => ({ value: String(c.id), label: c.name, group: c.kind === 'account' ? 'Accounts' : 'Channel partners' }))
   const total = draft?.lines.reduce((s, l) => s + l.billing, 0) ?? 0
 
+  const [shareable, setShareable] = useState(false)
+  useEffect(() => { setShareable(canShareFiles()) }, [])
   const save = async () => {
     if (!input) return
     setError(null); setBusy(true)
     try {
       const row = await createSpaFn({ data: { id: opportunityId, input } })
-      toast(`SPA-${row.revision} saved and downloaded`)
-      download(row.id)
+      if (shareable) {
+        toast(`SPA-${row.revision} saved`)
+        await share(row.id).catch((e) => toast((e as Error).message, 'error')) // phones: straight to the share sheet (WhatsApp, email…)
+      } else {
+        toast(`SPA-${row.revision} saved and downloaded`)
+        download(row.id)
+      }
       onClose() // back to the opportunity
     } catch (e) { setError((e as Error).message) } finally { setBusy(false) }
   }
@@ -64,7 +85,10 @@ export function SpaDialog({ opportunityId, onClose }: { opportunityId: number; o
               <table className="lines"><thead><tr><th>SPA</th><th>Made</th><th>By</th><th className="num">Total (₹ L)</th><th /></tr></thead>
                 <tbody>{revisions.map((r) => (
                   <tr key={r.id}><td><strong>SPA-{r.revision}</strong></td><td>{fmtDate(r.createdAt)}</td><td>{r.createdByName ?? '–'}</td>
-                    <td className="num">{fmtNum(r.totalL)}</td><td><button type="button" className="link" onClick={() => { download(r.id); onClose() }}>Download Excel</button></td></tr>
+                    <td className="num">{fmtNum(r.totalL)}</td><td><span style={{ display: 'flex', gap: 14, flexWrap: 'wrap' }}>
+                      <button type="button" className="link" onClick={() => { download(r.id); onClose() }}>Download Excel</button>
+                      {shareable ? <button type="button" className="link" onClick={() => share(r.id).catch((e) => toast((e as Error).message, 'error'))}>Share…</button> : null}
+                    </span></td></tr>
                 ))}</tbody></table>
               {!making ? <div className="form-actions"><button type="button" className="primary" onClick={() => setMaking(true)}>+ New revision</button></div> : null}
             </div>
@@ -131,7 +155,7 @@ export function SpaDialog({ opportunityId, onClose }: { opportunityId: number; o
             <ErrorBox error={error} />
             <div className="form-actions">
               {revisions.length ? <button type="button" onClick={() => setMaking(false)}>Cancel</button> : null}
-              <button type="button" className="primary" onClick={save} disabled={busy || !draft.lines.length}>Save and download SPA</button>
+              <button type="button" className="primary" onClick={save} disabled={busy || !draft.lines.length}>{shareable ? 'Save and share SPA' : 'Save and download SPA'}</button>
             </div>
           </> : null}
         </div>

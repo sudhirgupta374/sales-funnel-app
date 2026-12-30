@@ -57,6 +57,9 @@ export function DataTable<T extends { id?: number | string }>({ columns, rows, o
 }) {
   const cols = columns.filter(Boolean) as DColumn<T>[]
   const wrap = useListScroll()
+  // Phones: the column headers aren't shown, so sorting and filtering go through one "Sort & filter" button
+  const tools = cols.filter((c) => c.sort || c.filter)
+  const [picker, setPicker] = useState<HTMLElement | null>(null)
   const [inner, setInner] = useState<TableState>({})
   const state = outer ?? inner
   const setState = (s: TableState) => (onState ? onState(s) : setInner(s))
@@ -99,7 +102,26 @@ export function DataTable<T extends { id?: number | string }>({ columns, rows, o
     <>
       {search || toolbar || summary ? (
         <ListToolbar search={search ? { value: state.q ?? '', placeholder: search, onChange: (q) => setState({ ...state, q: q || undefined }) } : undefined}
-          summary={state.q || activeCount ? `${shown.length} of ${rows.length}` : summary}>{toolbar}</ListToolbar>
+          summary={state.q || activeCount ? `${shown.length} of ${rows.length}` : summary}>
+          {toolbar}
+          {tools.length ? (
+            <button type="button" className="phone-only" aria-expanded={!!picker} onClick={(e) => setPicker(picker ? null : e.currentTarget)}>
+              Sort &amp; filter{activeCount ? <span className="count">{activeCount}</span> : null} ▾
+            </button>
+          ) : null}
+        </ListToolbar>
+      ) : tools.length ? (
+        <div className="phone-only phone-sort-row">
+          <button type="button" aria-expanded={!!picker} onClick={(e) => setPicker(picker ? null : e.currentTarget)}>
+            Sort &amp; filter{activeCount ? <span className="count">{activeCount}</span> : null} ▾
+          </button>
+        </div>
+      ) : null}
+      {picker ? (
+        <ColumnPicker anchor={picker} onClose={() => setPicker(null)} items={tools.map((c) => ({
+          key: c.key, label: c.label,
+          note: [state.sort === c.key ? (state.dir === 'desc' ? 'sorted ▼' : 'sorted ▲') : '', isActive(state.f?.[c.key]) ? 'filtered' : ''].filter(Boolean).join(', '),
+        }))} onPick={(key) => { setMenu({ key, anchor: picker }); setPicker(null) }} />
       ) : null}
       {panel}
       {activeCount ? (
@@ -108,7 +130,7 @@ export function DataTable<T extends { id?: number | string }>({ columns, rows, o
           <button type="button" className="link" onClick={() => setState({ ...state, f: {} })}>Clear column filters</button>
         </div>
       ) : null}
-      <div className="table-wrap" ref={wrap}>
+      <div className="table-wrap list" ref={wrap}>
         <table>
           <thead>
             <tr>
@@ -139,14 +161,14 @@ export function DataTable<T extends { id?: number | string }>({ columns, rows, o
               <tr key={r.id ?? ri} className={onRow ? 'clickable' : ''} tabIndex={onRow ? 0 : undefined}
                 onClick={onRow ? () => onRow(r) : undefined}
                 onKeyDown={onRow ? (e) => { if (e.key === 'Enter') onRow(r) } : undefined}>
-                {cols.map((c) => <td key={c.key} className={c.num ? 'num' : ''}>{c.render(r)}</td>)}
+                {cols.map((c) => <td key={c.key} className={c.num ? 'num' : ''} data-label={c.label}>{c.render(r)}</td>)}
               </tr>
             )) : (
               <tr><td colSpan={cols.length}><div className="empty">{rows.length ? (state.q ? 'Nothing matches the search.' : 'No rows match the column filters.') : empty}</div></td></tr>
             )}
           </tbody>
           {footer && shown.length ? (
-            <tfoot><tr>{cols.map((c) => <td key={c.key} className={c.num ? 'num' : ''}>{typeof c.footer === 'function' ? c.footer(shown) : c.footer ?? ''}</td>)}</tr></tfoot>
+            <tfoot><tr>{cols.map((c) => <td key={c.key} className={c.num ? 'num' : ''} data-label={c.footer ? c.label : ''}>{typeof c.footer === 'function' ? c.footer(shown) : c.footer ?? ''}</td>)}</tr></tfoot>
           ) : null}
         </table>
       </div>
@@ -262,3 +284,31 @@ export const stringifyTableState = (s: TableState) => {
   return Object.keys(clean).length ? JSON.stringify(clean) : undefined
 }
 
+
+/** Phones: the list of columns that can be sorted / filtered; picking one opens its usual sort & filter menu. */
+function ColumnPicker({ anchor, items, onPick, onClose }: {
+  anchor: HTMLElement; items: { key: string; label: string; note: string }[]; onPick: (key: string) => void; onClose: () => void
+}) {
+  const pop = useRef<HTMLDivElement>(null)
+  const [pos, setPos] = useState({ left: 8, top: 0 })
+  useLayoutEffect(() => {
+    const r = anchor.getBoundingClientRect()
+    setPos({ left: Math.max(8, Math.min(r.left, window.innerWidth - 268)), top: r.bottom + 4 })
+    const onDown = (e: MouseEvent | TouchEvent) => { if (!pop.current?.contains(e.target as Node) && !anchor.contains(e.target as Node)) onClose() }
+    document.addEventListener('mousedown', onDown)
+    document.addEventListener('touchstart', onDown)
+    return () => { document.removeEventListener('mousedown', onDown); document.removeEventListener('touchstart', onDown) }
+  }, [anchor, onClose])
+  if (typeof document === 'undefined') return null
+  return createPortal(
+    <div ref={pop} className="select-pop filter-pop column-picker" style={{ left: pos.left, top: pos.top }} role="menu">
+      <div className="muted" style={{ fontSize: 12, margin: '0 0 6px' }}>Sort or filter by</div>
+      {items.map((it) => (
+        <button key={it.key} type="button" role="menuitem" onClick={() => onPick(it.key)}>
+          <span>{it.label}</span>{it.note ? <span className="muted">{it.note}</span> : null}
+        </button>
+      ))}
+    </div>,
+    document.body,
+  )
+}

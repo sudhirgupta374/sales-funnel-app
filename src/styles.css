@@ -483,3 +483,57 @@ table.projections .pexec { width: 150px; white-space: nowrap; }
 .org-report .chips { display: flex; flex-wrap: wrap; gap: 4px 14px; align-items: center; min-height: 36px; }
 /* Readable record codes (AC-00001, PR-00001/02) */
 .code { font-variant-numeric: tabular-nums; white-space: nowrap; color: var(--muted); font-size: 13px; }
+
+/* ---------- phones ---------- */
+.phone-only { display: none; }
+.offline-bar { position: fixed; left: 0; right: 0; bottom: 0; z-index: 90; background: var(--bad); color: #fff; padding: 10px 14px;
+  padding-bottom: calc(10px + env(safe-area-inset-bottom)); text-align: center; font-size: 14px; }
+.column-picker button { display: flex; justify-content: space-between; gap: 10px; width: 100%; border: 0; background: none; padding: 10px 6px; text-align: left; }
+.column-picker button:hover { background: var(--surface-2); }
+@media (max-width: 640px) {
+  .phone-only { display: inline-flex; }
+  /* Lists become cards: code and name on top, the other columns as small "label / value" pairs, two per line */
+  .table-wrap.list { max-height: none !important; overflow: visible; border: 0; background: none; border-radius: 0; }
+  .table-wrap.list table, .table-wrap.list tbody, .table-wrap.list tfoot { display: block; }
+  .table-wrap.list thead { display: none; }
+  .table-wrap.list tr { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 14px; background: var(--surface); border: 1px solid var(--border);
+    border-radius: var(--radius); padding: 10px 12px; margin-bottom: 8px; }
+  .table-wrap.list td { display: block; border: 0; padding: 0; text-align: left; position: static; background: none !important; box-shadow: none; min-width: 0; }
+  .table-wrap.list td::before { content: attr(data-label); display: block; font-size: 11px; color: var(--muted); line-height: 1.3; }
+  .table-wrap.list td[data-label=""]::before { display: none; }
+  .table-wrap.list td:empty { display: none; }
+  /* first two columns (usually code + name, or month + owner) across the full width, no labels */
+  .table-wrap.list tbody td:nth-child(1), .table-wrap.list tbody td:nth-child(2) { grid-column: 1 / -1; }
+  .table-wrap.list tbody td:nth-child(1)::before, .table-wrap.list tbody td:nth-child(2)::before { display: none; }
+  .table-wrap.list tbody td:nth-child(2) { font-size: 15px; margin-top: -4px; }
+  .table-wrap.list td[colspan] { grid-column: 1 / -1; }
+  .table-wrap.list tbody tr:has(td[colspan]) { display: block; }
+  .table-wrap.list tfoot tr { background: var(--surface-2); }
+  .table-wrap.list tfoot td { position: static; border: 0; box-shadow: none; }
+  .table-wrap.list tbody tr.clickable:active { background: var(--surface-2); }
+  /* page head: actions on one row that scrolls sideways instead of stacking */
+  .page-head { flex-wrap: wrap; gap: 8px; }
+  .page-head .actions { flex-wrap: nowrap; overflow-x: auto; max-width: 100%; padding-bottom: 2px; -webkit-overflow-scrolling: touch; }
+  .page-head .actions > * { flex: 0 0 auto; }
+  h1 { font-size: 20px; line-height: 1.25; }
+  /* toolbars: search full width, buttons on one sideways-scrolling row */
+  .list-toolbar { flex-wrap: wrap; }
+  /* dialogs fill the screen */
+  .modal-back { padding: 0; align-items: stretch; }
+  .modal, .modal.small { width: 100%; max-width: none; min-height: 100%; border-radius: 0; margin: 0; }
+  .form-grid { grid-template-columns: 1fr !important; }
+  .form-grid .field.wide { grid-column: auto; }
+  .form-actions { position: sticky; bottom: 0; background: var(--bg); padding: 10px 0 calc(10px + env(safe-area-inset-bottom)); margin-bottom: 0; z-index: 3; }
+  .form-actions button { flex: 1; min-height: 44px; }
+  /* bigger touch targets */
+  button, .btn, input, select, textarea, .select-btn { min-height: 40px; font-size: 16px; }
+  .main { padding: 12px 12px 80px; }
+}
+.phone-sort-row { margin: -2px 0 8px; }
+.phone-links { display: inline-flex; gap: 10px; align-items: baseline; flex-wrap: wrap; }
+.phone-links .wa { font-size: 12px; color: var(--good); }
+@media (max-width: 640px) {
+  /* rows of buttons (e.g. on an opportunity) stay on one line and scroll sideways */
+  .summary .bar, .bar { flex-wrap: nowrap; overflow-x: auto; -webkit-overflow-scrolling: touch; padding-bottom: 2px; }
+  .summary .bar > * { flex: 0 0 auto; }
+}
