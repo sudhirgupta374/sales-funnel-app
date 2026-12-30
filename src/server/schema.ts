@@ -84,7 +84,7 @@ export const masterItems = pgTable('master_items', {
   index('master_items_kind').on(t.kind),
 ])
 
-/** The six company directories: account, consultant, pmc, epc, applicator, distributor. */
+/** The company directories: accounts (incl. EPCs, architects, PMCs) and channel partners. */
 export const companies = pgTable('companies', {
   id: serial('id').primaryKey(),
   kind: text('kind').notNull(),
@@ -92,18 +92,20 @@ export const companies = pgTable('companies', {
   city: str('city'),
   state: str('state'),
   remarks: str('remarks'),
-  // Accounts only (carried over from the old Accounts page)
+  // Accounts only: names from the accountType / coverage / focusedSector masters
   accountType: str('account_type'),
   coverage: str('coverage'),
   focusedSector: str('focused_sector'),
+  headOffice: str('head_office'), // city names from the Cities master
+  regionalOffice: str('regional_office'),
+  // Accounts and channel partners
+  turnoverCr: doublePrecision('turnover_cr'), // annual turnover, ₹ Cr
   sapCustomerCode: str('sap_customer_code'), // SAP customer code (billing); parent / child codes to follow
   // Accounts and channel partners: default payment terms (filled into an SPA billed to them)
   paymentTermId: integer('payment_term_id').references(() => masterItems.id),
   // Channel partners only: what the firm does (one or both)
   isApplicator: boolean('is_applicator').notNull().default(false),
   isDistributor: boolean('is_distributor').notNull().default(false),
-  // Consultants only: their roles (consultantRole master entries)
-  roleIds: integer('role_ids').array().notNull().default(sql`'{}'::integer[]`),
   active: boolean('active').notNull().default(true),
   createdBy: integer('created_by').references(() => users.id, { onDelete: 'set null' }),
   createdAt: created(),
@@ -175,7 +177,9 @@ export const projects = pgTable('projects', {
   costCr: doublePrecision('cost_cr').notNull(),
   businessSegmentId: masterRef('business_segment_id'),
   subSegmentId: masterRef('sub_segment_id'),
-  epcId: companyRef('epc_id'), // an account of type EPC or Contractor
+  epcId: companyRef('epc_id'), // accounts whose type feeds the EPC field (EPC, Contractor)
+  architectId: companyRef('architect_id'), // … the Architect field
+  pmcId: companyRef('pmc_id'), // … the PMC field
   projectStatusId: masterRef('project_status_id'),
   location: str('location'), // site / locality, e.g. "Worli, near Atria Mall"
   city: str('city'),
@@ -191,13 +195,6 @@ export const projects = pgTable('projects', {
   createdAt: created(),
   updatedAt: updated(),
 }, (t) => [index('projects_owner').on(t.ownerId), index('projects_account').on(t.accountId)])
-
-/** A project's consultants, one per consultant role (Architect, PMC, …). */
-export const projectConsultants = pgTable('project_consultants', {
-  projectId: integer('project_id').notNull().references(() => projects.id, { onDelete: 'cascade' }),
-  roleId: integer('role_id').notNull().references(() => masterItems.id),
-  companyId: integer('company_id').notNull().references(() => companies.id, { onDelete: 'cascade' }),
-}, (t) => [primaryKey({ columns: [t.projectId, t.roleId] })])
 
 export const opportunities = pgTable('opportunities', {
   id: serial('id').primaryKey(),

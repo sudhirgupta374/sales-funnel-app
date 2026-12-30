@@ -6,14 +6,14 @@ import { alias } from 'drizzle-orm/pg-core'
 import type { DB } from './db.ts'
 import {
   activity, applicationAreas, companies, contacts, masterItems, opportunities, opportunityCompetitors, productLines, products,
-  projectConsultants, projects, users, type MasterItem, type Opportunity, type PublicUser,
+  projects, users, type MasterItem, type Opportunity, type PublicUser,
 } from './schema.ts'
 import { clean } from './fields.ts'
 import { ForbiddenError, NotFoundError, ValidationError } from './errors.ts'
 import { getUser, isAdmin, isManager, requireRole, resolveOwner } from './access.ts'
 import { listMasters, listWeights, requireMaster } from './masters.ts'
 import {
-  categoryFor, COMPANY_KINDS, isEpcType, lineQty, POSITIONS, reasonFits, lineValueL, minProjectCost, MONTH, monthKey, MUST_WIN_LIMIT, PARTIAL_AWARD, type CompanyKind, type Stage,
+  accountTypeField, categoryFor, COMPANY_KINDS, type AccountField, lineQty, POSITIONS, reasonFits, lineValueL, minProjectCost, MONTH, monthKey, MUST_WIN_LIMIT, PARTIAL_AWARD, type CompanyKind, type Stage,
 } from '../lib/masters.ts'
 import { findSimilar } from '../lib/similar.ts'
 import { combinedLevel, probabilityOf, type Probability } from '../lib/probability.ts'
@@ -32,49 +32,23 @@ const STAGE_NAME: Record<Stage, string> = { open: 'Open', won: 'Won', lost: 'Los
 /** Salespeople see their own projects; managers and admins see everyone's. */
 const scope = (user: PublicUser): SQL | undefined => (isManager(user) ? undefined : eq(projects.ownerId, user.id))
 
-/** Which company a field accepts: an account, an EPC / contractor account, a channel partner by type, or a consultant by role. */
-type CompanyCheck = 'account' | 'epc' | 'applicator' | 'distributor' | { consultantRole: number }
+/** Which company a field accepts: an account, an account whose type feeds a project field (EPC / Architect / PMC), or a channel partner by type. */
+type CompanyCheck = 'account' | AccountField | 'applicator' | 'distributor'
 
-async function requireCompany(db: DB, check: CompanyCheck, id: number | null | undefined, label: string) {
+async function requireCompany(db: DB, check: CompanyCheck, id: number | null | undefined, label: string, m?: Masters) {
   if (id == null) return null
   const [c] = await db.select({
     id: companies.id, name: companies.name, kind: companies.kind, accountType: companies.accountType,
-    isApplicator: companies.isApplicator, isDistributor: companies.isDistributor, roleIds: companies.roleIds,
+    isApplicator: companies.isApplicator, isDistributor: companies.isDistributor,
   }).from(companies).where(eq(companies.id, id))
+  const types = m ? [...m.values()].filter((x) => x.kind === 'accountType') : []
   const ok = !!c && (
     check === 'account' ? c.kind === 'account'
-      : check === 'epc' ? c.kind === 'account' && isEpcType(c.accountType)
-        : check === 'applicator' ? c.kind === 'partner' && c.isApplicator
-          : check === 'distributor' ? c.kind === 'partner' && c.isDistributor
-            : c.kind === 'consultant' && (c.roleIds ?? []).includes(check.consultantRole))
+      : check === 'applicator' ? c.kind === 'partner' && c.isApplicator
+        : check === 'distributor' ? c.kind === 'partner' && c.isDistributor
+          : c.kind === 'account' && accountTypeField(types, c.accountType) === check)
   if (!ok) throw new ValidationError(`${label} is not valid`)
   return c
-}
-
-/** The consultant fields of a project form: input keys `consultant_<roleId>` → company id (or null to clear). */
-function parseConsultants(input: Record<string, unknown>, m: Masters) {
-  const out = new Map<number, number | null>()
-  for (const [k, v] of Object.entries(input)) {
-    const match = /^consultant_(\d+)$/.exec(k)
-    if (!match) continue
-    const roleId = Number(match[1])
-    if (m.get(roleId)?.kind !== 'consultantRole') throw new ValidationError('A consultant role is not valid')
-    const id = v === '' || v == null ? null : Number(v)
-    if (id !== null && !(Number.isInteger(id) && id > 0)) throw new ValidationError('A consultant is not valid')
-    out.set(roleId, id)
-  }
-  return out
-}
-
-async function checkConsultants(db: DB, m: Masters, consultants: Map<number, number | null>) {
-  for (const [roleId, companyId] of consultants) await requireCompany(db, { consultantRole: roleId }, companyId, m.get(roleId)!.name)
-}
-
-async function writeConsultants(t: DB, projectId: number, consultants: Map<number, number | null>) {
-  for (const [roleId, companyId] of consultants) {
-    await t.delete(projectConsultants).where(and(eq(projectConsultants.projectId, projectId), eq(projectConsultants.roleId, roleId)))
-    if (companyId) await t.insert(projectConsultants).values({ projectId, roleId, companyId })
-  }
 }
 
 const log = (db: DB, projectId: number, userId: number, note: string, opportunityId: number | null = null) =>
@@ -144,7 +118,9 @@ async function checkProject(db: DB, m: Masters, p: Record<string, any>) {
   const min = minProjectCost(ranges(m))
   if (Number.isFinite(min) && (p.costCr ?? 0) < min) throw new ValidationError(`Project cost must be at least ₹${min} Cr`)
   await requireCompany(db, 'account', p.accountId, 'Account')
-  await requireCompany(db, 'epc', p.epcId, 'EPC / civil contractor (an account of type EPC or Contractor)')
+  await requireCompany(db, 'epc', p.epcId, 'EPC / civil contractor (an account whose type is for the EPC field)', m)
+  await requireCompany(db, 'architect', p.architectId, 'Architect (an account whose type is for the Architect field)', m)
+  await requireCompany(db, 'pmc', p.pmcId, 'PMC (an account whose type is for the PMC field)', m)
   await requireMaster(db, 'projectType', p.projectTypeId, 'Project type')
   await requireMaster(db, 'projectStatus', p.projectStatusId, 'Project status')
   await requireMaster(db, 'businessSegment', p.businessSegmentId, 'Business segment')
@@ -182,11 +158,8 @@ export async function createProject(db: DB, user: PublicUser, input: Record<stri
   await duplicateGuard(db, data.name, input.allowDuplicate)
   const m = await masterMap(db)
   await checkProject(db, m, data)
-  const consultants = parseConsultants(input, m)
-  await checkConsultants(db, m, consultants)
   const id = await db.transaction(async (tx) => {
     const [p] = await tx.insert(projects).values(data as typeof projects.$inferInsert).returning({ id: projects.id })
-    await writeConsultants(tx as unknown as DB, p.id, consultants)
     await log(tx as unknown as DB, p.id, user.id, 'Project created')
     return p.id
   })
@@ -202,22 +175,17 @@ export async function updateProject(db: DB, user: PublicUser, id: number, input:
   const merged: Record<string, any> = { ...prev, ...data }
   if (data.name && data.name.toLowerCase() !== prev.name.toLowerCase()) await duplicateGuard(db, data.name, input.allowDuplicate, prev.id)
   await checkProject(db, m, merged)
-  const consultants = parseConsultants(input, m)
-  await checkConsultants(db, m, consultants)
-  const before = await db.select().from(projectConsultants).where(eq(projectConsultants.projectId, prev.id))
-  const consultantsChanged = [...consultants].some(([roleId, companyId]) => (before.find((b) => b.roleId === roleId)?.companyId ?? null) !== companyId)
   if (merged.mustWin && (!prev.mustWin || merged.ownerId !== prev.ownerId)) await checkMustWin(db, m, prev.id, merged.ownerId)
 
   const changed = Object.keys(data).filter((k) => String((prev as any)[k] ?? '') !== String(data[k] ?? ''))
   await db.transaction(async (tx) => {
     const t = tx as unknown as DB
     await t.update(projects).set({ ...data, updatedAt: new Date() }).where(eq(projects.id, prev.id))
-    if (consultantsChanged) await writeConsultants(t, prev.id, consultants)
     if (changed.includes('ownerId')) await log(t, prev.id, user.id, `Owner changed ${prev.ownerName} → ${(await getUser(t, data.ownerId)).name}`)
     if (changed.includes('mustWin')) await log(t, prev.id, user.id, data.mustWin ? 'Added to the must-win list' : 'Removed from the must-win list')
     if (changed.includes('costCr')) await log(t, prev.id, user.id, `Project cost changed ₹${prev.costCr} Cr → ₹${data.costCr} Cr`)
     const other = changed.filter((k) => !['ownerId', 'mustWin', 'costCr'].includes(k))
-    if (other.length || consultantsChanged) await log(t, prev.id, user.id, 'Project details updated')
+    if (other.length) await log(t, prev.id, user.id, 'Project details updated')
   })
   return { id: prev.id }
 }
@@ -333,9 +301,7 @@ export type ProjectRow = Awaited<ReturnType<typeof listProjects>>[number]
 export async function getProject(db: DB, user: PublicUser, id: number) {
   const p = await loadProject(db, user, id)
   const m = await masterMap(db)
-  const consultants = await db.select({ roleId: projectConsultants.roleId, companyId: projectConsultants.companyId, name: companies.name })
-    .from(projectConsultants).innerJoin(companies, eq(companies.id, projectConsultants.companyId)).where(eq(projectConsultants.projectId, p.id))
-  const companyIds = [p.accountId, p.epcId].filter((x): x is number => x != null)
+  const companyIds = [p.accountId, p.epcId, p.architectId, p.pmcId].filter((x): x is number => x != null)
   const [names, opps, log] = await Promise.all([
     companyIds.length ? db.select({ id: companies.id, name: companies.name }).from(companies).where(inArray(companies.id, companyIds)) : [],
     listProjectOpportunities(db, p.id, m),
@@ -347,8 +313,7 @@ export async function getProject(db: DB, user: PublicUser, id: number) {
   const category = categoryFor(p.costCr, ranges(m))
   return {
     ...p, categoryName: category?.name ?? '',
-    accountName: nameOf(p.accountId), epcName: nameOf(p.epcId),
-    consultants: consultants.sort((a, b) => (m.get(a.roleId)?.sortOrder ?? 0) - (m.get(b.roleId)?.sortOrder ?? 0)),
+    accountName: nameOf(p.accountId), epcName: nameOf(p.epcId), architectName: nameOf(p.architectId), pmcName: nameOf(p.pmcId),
     opportunities: opps, activity: log,
     canDelete: opps.every((o) => o.canDelete),
     canDrop: !p.dropped && opps.length > 0 && opps.every((o) => o.stage === 'lost' || o.stage === 'dropped'),
@@ -389,15 +354,14 @@ export async function addNote(db: DB, user: PublicUser, projectId: number, note:
   await db.insert(activity).values({ projectId: p.id, opportunityId, userId: user.id, note: text, isNote: true })
 }
 
-/** Every contact of every company on the project (account, consultant, PMC, EPC, and its opportunities' applicators and distributors). */
+/** Every contact of every company on the project (account, architect, PMC, EPC, and its opportunities' applicators and distributors). */
 export async function getProjectContacts(db: DB, user: PublicUser, projectId: number) {
   const p = await loadProject(db, user, projectId)
   const opps = await db.select({ applicatorId: opportunities.applicatorId, distributorId: opportunities.distributorId })
     .from(opportunities).where(eq(opportunities.projectId, p.id))
   const areaPAs = await db.select({ applicatorId: applicationAreas.applicatorId }).from(applicationAreas)
     .innerJoin(opportunities, eq(opportunities.id, applicationAreas.opportunityId)).where(eq(opportunities.projectId, p.id))
-  const pcs = await db.select({ companyId: projectConsultants.companyId }).from(projectConsultants).where(eq(projectConsultants.projectId, p.id))
-  const ids = [...new Set([p.accountId, p.epcId, ...pcs.map((c) => c.companyId), ...opps.flatMap((o) => [o.applicatorId, o.distributorId]), ...areaPAs.map((a) => a.applicatorId)]
+  const ids = [...new Set([p.accountId, p.epcId, p.architectId, p.pmcId, ...opps.flatMap((o) => [o.applicatorId, o.distributorId]), ...areaPAs.map((a) => a.applicatorId)]
     .filter((x): x is number => x != null))]
   if (!ids.length) return { project: { id: p.id, name: p.name }, companies: [] }
   const [list, people] = await Promise.all([
@@ -1041,19 +1005,17 @@ export async function exportProjectsCsv(db: DB, user: PublicUser) {
   const name = (id: number | null | undefined) => (id ? m.get(id)?.name ?? '' : '')
   const list = await listProjects(db, user, { dropped: 'all' })
   const ids = list.map((p) => p.id)
-  const [companyRows, opps, comps, areas, lines, productRows, pcs] = await Promise.all([
+  const [companyRows, opps, comps, areas, lines, productRows] = await Promise.all([
     db.select({ id: companies.id, name: companies.name }).from(companies),
     ids.length ? db.select().from(opportunities).where(inArray(opportunities.projectId, ids)).orderBy(asc(opportunities.id)) : [],
     db.select().from(opportunityCompetitors),
     db.select().from(applicationAreas).orderBy(asc(applicationAreas.sortOrder)),
     db.select().from(productLines).orderBy(asc(productLines.sortOrder)),
     db.select().from(products),
-    db.select().from(projectConsultants),
   ])
-  const roles = [...m.values()].filter((x) => x.kind === 'consultantRole').sort((a, b) => a.sortOrder - b.sortOrder)
   const company = (id: number | null) => (id ? companyRows.find((c) => c.id === id)?.name ?? '' : '')
   const header = ['Project ID', 'Project', 'Owner', 'Cluster', 'Account', 'Project type', 'Project cost (Cr)', 'Project category',
-    'Business segment', 'Sub-segment', ...roles.map((r) => r.name), 'EPC / Civil contractor', 'Project status', 'Location', 'City', 'State', 'Key contact',
+    'Business segment', 'Sub-segment', 'Architect', 'PMC', 'EPC / Civil contractor', 'Project status', 'Location', 'City', 'State', 'Key contact',
     'Contact number', 'Must win', 'Opportunity', 'Sales status', 'Stage', 'Expected conversion', 'Handled by specifications', 'Specification status',
     'Competitors', 'Applicator (PA)', 'Distributor (PBA)', 'Won / lost month', 'Win / loss reason', 'Won value at award (₹ L)', 'Duration (months)', 'Execution start',
     'Tripartite warranty', 'Technical service', 'Application area', 'Area qty',
@@ -1063,7 +1025,7 @@ export async function exportProjectsCsv(db: DB, user: PublicUser) {
   for (const p of list) {
     const base = [p.id, p.name, p.ownerName, p.ownerCluster, p.accountName ?? '', name(p.projectTypeId), p.costCr, p.categoryName,
       name(p.businessSegmentId), name(p.subSegmentId),
-      ...roles.map((r) => company(pcs.find((c) => c.projectId === p.id && c.roleId === r.id)?.companyId ?? null)), company(p.epcId),
+      company(p.architectId), company(p.pmcId), company(p.epcId),
       name(p.projectStatusId), p.location, p.city, p.state, p.contactName, p.contactPhone, p.mustWin ? 'Yes' : '']
     const pOpps = opps.filter((o) => o.projectId === p.id)
     if (!pOpps.length) { out.push(base); continue }
@@ -1131,12 +1093,11 @@ export async function exportLogs(db: DB, user: PublicUser, f: ProjectFilters = {
   const all = ids.length ? await db.select().from(opportunities).where(inArray(opportunities.projectId, ids)).orderBy(asc(opportunities.id)) : []
   const opps = all.filter((o) => stageOf(m, o.salesStatusId) !== 'dropped')
   const oppIds = opps.map((o) => o.id)
-  const [companyRows, comps, areas, productRows, pcs, notes] = await Promise.all([
+  const [companyRows, comps, areas, productRows, notes] = await Promise.all([
     db.select({ id: companies.id, name: companies.name, city: companies.city, state: companies.state }).from(companies),
     oppIds.length ? db.select().from(opportunityCompetitors).where(inArray(opportunityCompetitors.opportunityId, oppIds)) : [],
     oppIds.length ? db.select().from(applicationAreas).where(inArray(applicationAreas.opportunityId, oppIds)).orderBy(asc(applicationAreas.sortOrder), asc(applicationAreas.id)) : [],
     db.select({ id: products.id, name: products.name, familyId: products.familyId }).from(products),
-    ids.length ? db.select().from(projectConsultants).where(inArray(projectConsultants.projectId, ids)) : [],
     oppIds.length ? db.select({ opportunityId: activity.opportunityId, at: activity.at, note: activity.note }).from(activity)
       .where(and(inArray(activity.opportunityId, oppIds), eq(activity.isNote, true))).orderBy(desc(activity.at), desc(activity.id)) : [],
   ])
@@ -1144,10 +1105,6 @@ export async function exportLogs(db: DB, user: PublicUser, f: ProjectFilters = {
     .orderBy(asc(productLines.sortOrder), asc(productLines.id)) : []
   const probs = await probabilities(db, m, opps)
   const company = (id: number | null | undefined) => (id ? companyRows.find((c) => c.id === id) : undefined)
-  const roleId = (n: string) => [...m.values()].find((x) => x.kind === 'consultantRole' && x.name.toLowerCase() === n.toLowerCase())?.id
-  const architect = roleId('Architect'), pmc = roleId('Project management consultant')
-  const consultant = (projectId: number, role: number | undefined) =>
-    role ? company(pcs.find((c) => c.projectId === projectId && c.roleId === role)?.companyId)?.name ?? '' : ''
   const fmtDay = (d: Date | string) => new Date(d).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric', timeZone: 'Asia/Kolkata' })
 
   // The project / opportunity columns shared by all three sheets (REGION … PBA / DISTRIBUTOR NAME)
@@ -1156,7 +1113,7 @@ export async function exportLogs(db: DB, user: PublicUser, f: ProjectFilters = {
     return [
       p.ownerRegion, p.ownerCluster, p.state || '', p.city || '', p.ownerName,
       account?.name ?? '', p.name, name(p.projectTypeId), p.costCr, p.categoryName, name(p.businessSegmentId), name(p.subSegmentId),
-      consultant(p.id, architect), consultant(p.id, pmc), name(p.projectStatusId), name(o.specStatusId),
+      company(p.architectId)?.name ?? '', company(p.pmcId)?.name ?? '', name(p.projectStatusId), name(o.specStatusId),
       o.noCompetitor ? 'No competitor' : comps.filter((c) => c.opportunityId === o.id).map((c) => name(c.competitorId)).join('; '), name(o.salesStatusId),
       company(p.epcId)?.name ?? '', pa, company(o.distributorId)?.name ?? '',
     ]

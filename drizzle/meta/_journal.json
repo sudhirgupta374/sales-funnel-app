@@ -155,6 +155,20 @@
       "when": 1798613911911,
       "tag": "0021_sales_structure",
       "breakpoints": true
+    },
+    {
+      "idx": 22,
+      "version": "7",
+      "when": 1798644500670,
+      "tag": "0022_account_masters",
+      "breakpoints": true
+    },
+    {
+      "idx": 23,
+      "version": "7",
+      "when": 1798644501232,
+      "tag": "0023_drop_consultants",
+      "breakpoints": true
     }
   ]
 }

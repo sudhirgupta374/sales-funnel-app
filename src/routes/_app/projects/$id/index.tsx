@@ -55,7 +55,7 @@ function ProjectPage() {
   const facts: [string, React.ReactNode][] = [
     ['Project type', masterName(meta, p.projectTypeId)], ['Project status', masterName(meta, p.projectStatusId)],
     ['Business segment', [masterName(meta, p.businessSegmentId), masterName(meta, p.subSegmentId)].filter(Boolean).join(' · ')],
-    ...p.consultants.map((c) => [masterName(meta, c.roleId), c.name] as [string, React.ReactNode]),
+    ['Architect', p.architectName], ['PMC', p.pmcName],
     ['EPC / Civil contractor', p.epcName],
     ['Location', [p.location, p.city, p.state].filter(Boolean).join(', ')],
     ['Key contact', [p.contactName, p.contactPhone].filter(Boolean).join(' · ')], ['Last updated', fmtDate(p.updatedAt)],

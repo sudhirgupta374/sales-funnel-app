@@ -35,8 +35,11 @@ export const MASTER_KINDS = {
     hint: 'Locked statuses carry the Won / Lost / Dropped logic and can’t be changed. New statuses are always in the Open stage.' },
   specStatus: { label: 'Specification statuses', one: 'specification status', flag: 'Counts as specified' },
   competitor: { label: 'Competitors', one: 'competitor' },
-  consultantRole: { label: 'Consultant roles', one: 'consultant role',
-    hint: 'Each role gets its own field on the project form (e.g. Architect, PMC). A consultant can have several roles.' },
+  accountType: { label: 'Account types', one: 'account type',
+    tag: { label: 'Project field', options: [['none', '—'], ['epc', 'EPC / civil contractor'], ['architect', 'Architect'], ['pmc', 'PMC']] },
+    hint: 'The project field decides where accounts of this type can be picked on a project: EPC / civil contractor, Architect or PMC.' },
+  coverage: { label: 'Coverage', one: 'coverage' },
+  focusedSector: { label: 'Focused sectors', one: 'focused sector' },
   applicationArea: { label: 'Application areas', one: 'application area', unit: 'Default unit',
     hint: 'The default unit fills in automatically when the area is picked on an opportunity; it can still be changed there.' },
   unit: { label: 'Units', one: 'unit',
@@ -73,21 +76,18 @@ export const STAGE_LABEL: Record<Stage, string> = { open: 'Open', won: 'Won', lo
 // ---------- company directories (table companies) ----------
 export const COMPANY_KINDS = {
   account: { label: 'Accounts', one: 'account' },
-  consultant: { label: 'Consultants', one: 'consultant' },
   partner: { label: 'Channel partners', one: 'channel partner' },
 } as const
 export type CompanyKind = keyof typeof COMPANY_KINDS
 export const COMPANY_KIND_KEYS = Object.keys(COMPANY_KINDS) as CompanyKind[]
 
-/** Account types that can be chosen as a project's EPC / civil contractor. */
-export const EPC_TYPES = ['EPC', 'Contractor']
-export const isEpcType = (t: string | null | undefined) => EPC_TYPES.some((x) => x.toLowerCase() === String(t ?? '').toLowerCase())
-
-// Fixed choices on the Accounts directory (carried over from the old Accounts page).
-export const ACCOUNT_LISTS = {
-  accountTypes: ['Developer', 'EPC', 'Contractor', 'Consultant', 'PMC', 'Govt body', 'Industrial', 'Others'],
-  coverage: ['National', 'Regional', 'Local'],
-  focusedSectors: ['Buildings', 'Industry', 'Infra', 'Mixed'],
+/** Project fields that pick from accounts, by the account type's "Project field" tag. */
+export type AccountField = 'epc' | 'architect' | 'pmc'
+export const ACCOUNT_FIELD_LABEL: Record<AccountField, string> = { epc: 'EPC / civil contractor', architect: 'Architect', pmc: 'PMC' }
+/** The project field an account type feeds, from the accountType master entries. */
+export const accountTypeField = (types: { name: string; tag: string }[], type: string | null | undefined): AccountField | null => {
+  const t = types.find((x) => x.name.toLowerCase() === String(type ?? '').trim().toLowerCase())
+  return t && t.tag !== 'none' && t.tag ? (t.tag as AccountField) : null
 }
 
 // ---------- calculations ----------

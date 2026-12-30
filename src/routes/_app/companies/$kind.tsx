@@ -1,18 +1,17 @@
 import { Link, createFileRoute, notFound, useNavigate, useRouter } from '@tanstack/react-router'
-import { Fragment, useEffect, useState } from 'react'
-import { StateCityFields } from '../../../components/StateCity.tsx'
+import { useEffect, useState } from 'react'
 import { z } from 'zod'
-import { CompanyCreateDialog, RolePicker, companyFields } from '../../../components/Companies.tsx'
+import { CompanyCreateDialog, companyFields } from '../../../components/Companies.tsx'
 import { DataTable, parseTableState, stringifyTableState, type TableState } from '../../../components/DataTable.tsx'
 import { PageHead } from '../../../components/PageHead.tsx'
-import { Badge, ErrorBox, Field, ListToolbar, Loading, Modal, Table, fmtDate, useFeedback, useSubmit } from '../../../components/ui.tsx'
+import { Badge, ErrorBox, Field, ListToolbar, Loading, Modal, Table, fmtDate, fmtNum, useFeedback, useSubmit } from '../../../components/ui.tsx'
 import { deleteContactFn, getCompanyFn, listCompaniesFn, saveContactFn, updateCompanyFn } from '../../../lib/api.ts'
 import { COMPANY_KINDS, type CompanyKind } from '../../../lib/masters.ts'
 import { masterName, useIsAdmin, useMeta } from '../../../lib/session.ts'
 
 const search = z.object({ open: z.coerce.number().int().positive().optional().catch(undefined), t: z.string().max(4000).optional().catch(undefined) })
 
-// One page for each company directory: /companies/account, /companies/consultant, /companies/partner
+// One page for each company directory: /companies/account, /companies/partner
 export const Route = createFileRoute('/_app/companies/$kind')({
   ssr: true,
   params: { parse: (p) => ({ kind: p.kind as CompanyKind }), stringify: (p) => ({ kind: p.kind }) },
@@ -33,7 +32,6 @@ function Directory() {
   const meta = useMeta()
   const tableState = parseTableState(t)
   const setTableState = (st: TableState) => navigate({ search: (prev) => ({ ...prev, t: stringifyTableState(st) }), replace: true })
-  const roleNames = (ids: number[] | null) => (ids ?? []).map((id) => masterName(meta, id)).filter(Boolean)
   const partnerType = (r: { isApplicator: boolean; isDistributor: boolean }) =>
     [r.isApplicator ? 'Applicator (PA)' : '', r.isDistributor ? 'Distributor (PBA)' : ''].filter(Boolean)
   const navigate = useNavigate({ from: Route.fullPath })
@@ -62,13 +60,14 @@ function Directory() {
           { key: 'name', label: 'Name', sort: (r) => r.name.toLowerCase(),
             render: (r) => <div><strong>{r.name}</strong>{r.active ? null : <> <Badge text="Inactive" kind="bad" /></>}</div> },
           kind === 'account' && { key: 'type', label: 'Type', sort: (r) => r.accountType, filter: 'values', value: (r) => r.accountType, render: (r) => r.accountType },
-          kind === 'consultant' && { key: 'roles', label: 'Roles', filter: 'values', value: (r) => roleNames(r.roleIds), render: (r) => roleNames(r.roleIds).join(', ') },
           kind === 'partner' && { key: 'ptype', label: 'Type', filter: 'values', value: (r) => partnerType(r), render: (r) => partnerType(r).join(' · ') },
           kind === 'account' && { key: 'coverage', label: 'Coverage', sort: (r) => r.coverage, filter: 'values', value: (r) => r.coverage, render: (r) => r.coverage },
           kind === 'account' && { key: 'sector', label: 'Focused sector', sort: (r) => r.focusedSector, filter: 'values', value: (r) => r.focusedSector, render: (r) => r.focusedSector },
-          kind !== 'consultant' && { key: 'code', label: 'SAP code', sort: (r) => r.sapCustomerCode, render: (r) => r.sapCustomerCode },
-          kind !== 'consultant' && { key: 'terms', label: 'Payment terms', filter: 'values', value: (r) => masterName(meta, r.paymentTermId), render: (r) => masterName(meta, r.paymentTermId) },
-          kind === 'consultant' && { key: 'city', label: 'City', sort: (r) => r.city, filter: 'values', value: (r) => r.city, render: (r) => [r.city, r.state].filter(Boolean).join(', ') },
+          kind === 'account' && { key: 'ho', label: 'Head office', sort: (r) => r.headOffice, filter: 'values', value: (r) => r.headOffice, render: (r) => r.headOffice },
+          { key: 'turnover', label: 'Turnover (₹ Cr)', num: true, sort: (r) => r.turnoverCr ?? -1, filter: 'range', value: (r) => r.turnoverCr ?? undefined,
+            render: (r) => (r.turnoverCr == null ? '' : fmtNum(r.turnoverCr)) },
+          { key: 'code', label: 'SAP code', sort: (r) => r.sapCustomerCode, render: (r) => r.sapCustomerCode },
+          { key: 'terms', label: 'Payment terms', filter: 'values', value: (r) => masterName(meta, r.paymentTermId), render: (r) => masterName(meta, r.paymentTermId) },
           { key: 'contacts', label: 'Contacts', num: true, sort: (r) => r.contactCount, render: (r) => r.contactCount },
           { key: 'by', label: 'Added by', sort: (r) => new Date(r.createdAt).getTime(), filter: 'values', value: (r) => r.createdByName ?? '',
             render: (r) => <div>{r.createdByName ?? '–'}<div className="muted">{fmtDate(r.createdAt)}</div></div> },
@@ -88,7 +87,6 @@ function CompanyDialog({ id, onClose, onChanged }: { id: number; onClose: () => 
   const [company, setCompany] = useState<CompanyDetail | null>(null)
   const [loadError, setLoadError] = useState<string | null>(null)
   const [contact, setContact] = useState<Partial<CompanyDetail['contacts'][number]> | null>(null)
-  const [roleIds, setRoleIds] = useState<number[] | null>(null)
   const reload = () => getCompanyFn({ data: { id } }).then(setCompany).catch(() => setLoadError('This entry could not be loaded.'))
   useEffect(() => { reload() }, [id])
 
@@ -107,11 +105,8 @@ function CompanyDialog({ id, onClose, onChanged }: { id: number; onClose: () => 
         <fieldset disabled={!admin}>
           <legend>{COMPANY_KINDS[kind]?.one ?? kind}</legend>
           <div className="form-grid">
-            {companyFields(kind, meta, company.paymentTermId).map((f) => f.name === 'name'
-              ? <Fragment key={`name-${String(company.updatedAt)}`}><Field {...f} defaultValue={company.name} />
-                {kind === 'consultant' ? <StateCityFields state={company.state} city={company.city} disabled={!admin} /> : null}</Fragment>
-              : <Field key={`${f.name}-${String(company.updatedAt)}`} {...f} defaultValue={(company as any)[f.name]} />)}
-            {kind === 'consultant' ? <RolePicker value={roleIds ?? company.roleIds ?? []} onChange={setRoleIds} disabled={!admin} /> : null}
+            {companyFields(kind, meta, company).map((f) =>
+              <Field key={`${f.name}-${String(company.updatedAt)}`} {...f} defaultValue={(company as any)[f.name]} />)}
             <Field key={`active-${String(company.updatedAt)}`} name="active" label="Active (shown in dropdowns)" type="checkbox" defaultValue={company.active} />
           </div>
         </fieldset>

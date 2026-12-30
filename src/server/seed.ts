@@ -67,7 +67,13 @@ export const SEEDS: [MasterKind, Seed[]][] = [
     { name: 'NOT APPROVED' }, { name: 'GENERIC' }, { name: 'CLASS1', flag: true }, { name: 'CLASS2', flag: true },
     { name: 'APPROVED', flag: true }, { name: 'NA' },
   ]],
-  ['consultantRole', names('Architect', 'Project management consultant', 'Cost consultant', 'Structural consultant')],
+  ['accountType', [
+    { name: 'Developer', tag: 'none' }, { name: 'EPC', tag: 'epc' }, { name: 'Contractor', tag: 'epc' }, { name: 'Architect', tag: 'architect' },
+    { name: 'Consultant', tag: 'none' }, { name: 'PMC', tag: 'pmc' }, { name: 'Govt body', tag: 'none' }, { name: 'Industrial', tag: 'none' },
+    { name: 'Others', tag: 'none' },
+  ]],
+  ['coverage', names('National', 'Regional', 'Local')],
+  ['focusedSector', names('Buildings', 'Industry', 'Infra', 'Mixed')],
   ['applicationArea', names('RAFT', 'BASEMENT', 'R WALL', 'PODIUM', 'TERRACE', 'WET AREAS', 'WATER BODIES', 'COMM FLOORING',
     'IND FLOORING', 'REPAIRS', 'OTHERS')],
   ['unit', [

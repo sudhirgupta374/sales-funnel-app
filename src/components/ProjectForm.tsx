@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { StateCityFields } from './StateCity.tsx'
-import { CompanySelect, SimilarWarning, hasRole, isEpcAccount, useSimilar, type CompanyOption } from './Companies.tsx'
+import { CompanySelect, SimilarWarning, accountFor, useSimilar, type CompanyOption } from './Companies.tsx'
 import { ErrorBox, Field, fmtNum, useFeedback, useSubmit } from './ui.tsx'
 import { createProjectFn, similarProjectsFn, updateProjectFn } from '../lib/api.ts'
 import { categoryFor, minProjectCost } from '../lib/masters.ts'
@@ -22,12 +22,9 @@ export function ProjectForm({ project, companies: initialCompanies, defaultAccou
   const [cost, setCost] = useState(project?.costCr != null ? String(project.costCr) : '')
   const [segment, setSegment] = useState(project?.businessSegmentId ? String(project.businessSegmentId) : '')
   const [sub, setSub] = useState(project?.subSegmentId ? String(project.subSegmentId) : '')
-  const [ids, setIds] = useState({ accountId: project?.accountId ?? defaultAccount ?? null, epcId: project?.epcId ?? null })
+  const [ids, setIds] = useState({ accountId: project?.accountId ?? defaultAccount ?? null, epcId: project?.epcId ?? null,
+    architectId: project?.architectId ?? null, pmcId: project?.pmcId ?? null })
   const setId = (k: keyof typeof ids) => (v: number | null) => setIds((s) => ({ ...s, [k]: v }))
-  // One consultant field per consultant role (Architect, PMC, …), from the admin master.
-  const roles = mastersOf(meta, 'consultantRole').filter((r) => r.active || project?.consultants.some((c) => c.roleId === r.id))
-  const [consultants, setConsultants] = useState<Record<number, number | null>>(
-    Object.fromEntries((project?.consultants ?? []).map((c) => [c.roleId, c.companyId])))
 
   const nameChanged = isNew || name.trim().toLowerCase() !== project!.name.toLowerCase()
   const matches = useSimilar((n) => similarProjectsFn({ data: { name: n, exceptId: project?.id } }), nameChanged ? name : '')
@@ -60,12 +57,11 @@ export function ProjectForm({ project, companies: initialCompanies, defaultAccou
           <Field name="subSegmentId" label="Business sub-segment" type="select" required value={sub} onChange={setSub}
             options={masterOptions(meta, 'subSegment', project?.subSegmentId, (m) => String(m.parentId) === segment)} />
           <CompanySelect kind="account" name="epcId" label="EPC / Civil contractor" value={ids.epcId} onChange={setId('epcId')} options={companies} onAdded={added}
-            filter={isEpcAccount} preset={{ accountType: 'EPC' }} />
-          {roles.map((r) => (
-            <CompanySelect key={r.id} kind="consultant" name={`consultant_${r.id}`} label={r.name} value={consultants[r.id] ?? null}
-              onChange={(v) => setConsultants((s) => ({ ...s, [r.id]: v }))} options={companies} onAdded={added}
-              filter={hasRole(r.id)} preset={{ roleIds: [r.id] }} />
-          ))}
+            filter={accountFor(meta, 'epc')} preset={{ accountType: 'EPC' }} />
+          <CompanySelect kind="account" name="architectId" label="Architect" value={ids.architectId} onChange={setId('architectId')} options={companies} onAdded={added}
+            filter={accountFor(meta, 'architect')} preset={{ accountType: 'Architect' }} />
+          <CompanySelect kind="account" name="pmcId" label="PMC" value={ids.pmcId} onChange={setId('pmcId')} options={companies} onAdded={added}
+            filter={accountFor(meta, 'pmc')} preset={{ accountType: 'PMC' }} />
           <Field name="location" label="Location" required defaultValue={project?.location} placeholder="Site / locality, e.g. Worli" />
           <StateCityFields state={project?.state} city={project?.city} isNew={isNew} />
           <Field name="contactName" label="Key contact person" defaultValue={project?.contactName} />

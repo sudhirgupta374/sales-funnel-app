@@ -90,14 +90,13 @@ async function load() {
 
   // ---------- companies & contacts ----------
   const co: Record<string, number> = {}
-  const role = (n: string) => String(mid('consultantRole', n))
   const kinds: Record<string, [string, Record<string, unknown>]> = {
-    consultant: ['consultant', { roleIds: role('Architect') }], pmc: ['consultant', { roleIds: role('Project management consultant') }],
+    consultant: ['account', { accountType: 'Consultant' }], architect: ['account', { accountType: 'Architect' }], pmc: ['account', { accountType: 'PMC' }],
     epc: ['account', { accountType: 'EPC' }], applicator: ['partner', { isApplicator: true }], distributor: ['partner', { isDistributor: true }],
   }
   const company = async (owner: string, kindKey: string, name: string, extra: Record<string, unknown> = {}, people: [string, string, string][] = []) => {
     const [kind, preset] = kinds[kindKey] ?? [kindKey, {}]
-    const c = await svc.createCompany(db, team[owner], kind, { name, city: 'Mumbai', state: 'Maharashtra', ...preset, ...extra }, true)
+    const c = await svc.createCompany(db, team[owner], kind, { name, headOffice: kind === 'account' ? 'Mumbai' : '', ...preset, ...extra }, true)
     for (const [n, designation, phone] of people) await svc.saveContact(db, team[owner], c.id, null, { name: n, designation, phone })
     co[name] = c.id
   }
@@ -109,7 +108,7 @@ async function load() {
   await company('akshay', 'account', 'MCGM', { accountType: 'GOVT BODY', coverage: 'LOCAL', remarks: 'Tenders on the MCGM e-tender portal.' }, [['Executive Engineer (Bldg)', 'Executive engineer', '9800000006']])
   await company('satilal', 'account', 'Mahindra Logistics Parks', { accountType: 'INDUSTRIAL', coverage: 'NATIONAL', focusedSector: 'INDUSTRY' })
   await company('vinayak', 'consultant', 'Sterling Engineering Consultancy', {}, [['Ajay Rao', 'Senior structural engineer', '9800000021']])
-  await company('aman', 'consultant', 'Hafeez Contractor', {}, [['Mehul Joshi', 'Project architect', '9800000022']])
+  await company('aman', 'architect', 'Hafeez Contractor', {}, [['Mehul Joshi', 'Project architect', '9800000022']])
   await company('satilal', 'pmc', 'Turner Project Management', {}, [['Ravi Iyer', 'Project manager', '9800000023']])
   await company('vinayak', 'pmc', 'Colliers Project Services')
   await company('satilal', 'epc', 'Shapoorji Pallonji', {}, [['Deepak Nair', 'Planning engineer', '9800000024']])
@@ -152,8 +151,8 @@ async function load() {
 
   await project('vinayak', {
     name: 'Lodha World Towers Phase 3', accountId: co['Lodha Group (Macrotech Developers)'], costCr: 2400, ...seg('BUILDINGS', 'RESIDENTIAL'),
-    projectTypeId: mid('projectType', 'PRIVATE'), projectStatusId: mid('projectStatus', 'CONSTRUCTION'), [`consultant_${mid('consultantRole', 'Architect')}`]: co['Sterling Engineering Consultancy'],
-    [`consultant_${mid('consultantRole', 'Project management consultant')}`]: co['Colliers Project Services'], epcId: co['Shapoorji Pallonji'], contactName: 'Rahul Mehta', contactPhone: '9800000001',
+    projectTypeId: mid('projectType', 'PRIVATE'), projectStatusId: mid('projectStatus', 'CONSTRUCTION'), architectId: co['Hafeez Contractor'],
+    pmcId: co['Colliers Project Services'], epcId: co['Shapoorji Pallonji'], contactName: 'Rahul Mehta', contactPhone: '9800000001',
   }, [
     { name: 'Basement & raft waterproofing', status: 'NEGOTIATION', conv: 1, spec: 'CLASS1', competitors: ['Fosroc', 'Sika'], pa: 'Headway Waterproofing', pba: 'Safe Enterprises',
       areas: [['RAFT', 12000, 'm²', [['AquaArm Power Prufe 800', 1.1], ['AquaArm Primer EPW-44', 0.2]]], ['BASEMENT', 8000, 'm²', [['AquaArm C-25', 1.5]]]] },
@@ -162,7 +161,7 @@ async function load() {
   ], true)
   await project('aman', {
     name: 'Kalpataru Parkcity Tower D', accountId: co['Kalpataru Limited'], costCr: 650, ...seg('BUILDINGS', 'RESIDENTIAL'),
-    projectTypeId: mid('projectType', 'PRIVATE'), projectStatusId: mid('projectStatus', 'TENDERING'), [`consultant_${mid('consultantRole', 'Architect')}`]: co['Hafeez Contractor'], epcId: co['Capacite Infraprojects'],
+    projectTypeId: mid('projectType', 'PRIVATE'), projectStatusId: mid('projectStatus', 'TENDERING'), architectId: co['Hafeez Contractor'], epcId: co['Capacite Infraprojects'],
   }, [
     { name: 'Terrace waterproofing', status: 'IN-PROCESS', conv: 2, spec: 'GENERIC', competitors: ['Dr. Fixit', 'Choksey'], pa: 'Headway Waterproofing',
       areas: [['TERRACE', 6000, 'm²', [['AquaArm WPU 1K', 1.2], ['AquaArm Primer EPW-44', 0.15]]]] },
@@ -170,7 +169,7 @@ async function load() {
   ])
   await project('satilal', {
     name: 'Mahindra Logistics Park Bhiwandi', accountId: co['Mahindra Logistics Parks'], costCr: 320, ...seg('INDUSTRY', 'WAREHOUSE'),
-    projectTypeId: mid('projectType', 'PRIVATE'), projectStatusId: mid('projectStatus', 'CONSTRUCTION'), [`consultant_${mid('consultantRole', 'Project management consultant')}`]: co['Turner Project Management'], epcId: co['Shapoorji Pallonji'],
+    projectTypeId: mid('projectType', 'PRIVATE'), projectStatusId: mid('projectStatus', 'CONSTRUCTION'), pmcId: co['Turner Project Management'], epcId: co['Shapoorji Pallonji'],
   }, [
     { name: 'Warehouse flooring', status: 'NEGOTIATION', conv: 0, spec: 'APPROVED', competitors: ['Master Builders'], pba: 'Aqua Floor Solutions',
       areas: [['IND FLOORING', 40000, 'm²', [['FloArm Hard M', 5], ['FloArm Top HPU 4 plus', 4]]]] },
@@ -186,7 +185,7 @@ async function load() {
   ])
   await project('vinayak', {
     name: 'Raheja Mindspace IT Park B5', accountId: co['K Raheja Corp'], costCr: 900, ...seg('BUILDINGS', 'IT PARK'),
-    projectTypeId: mid('projectType', 'PRIVATE'), projectStatusId: mid('projectStatus', 'DESIGN'), [`consultant_${mid('consultantRole', 'Project management consultant')}`]: co['Colliers Project Services'],
+    projectTypeId: mid('projectType', 'PRIVATE'), projectStatusId: mid('projectStatus', 'DESIGN'), pmcId: co['Colliers Project Services'],
   }, [
     { name: 'Car park deck coating', status: 'QUOTED', conv: 2, spec: 'CLASS2', competitors: ['Sika'], pba: 'Safe Enterprises',
       areas: [['COMM FLOORING', 18000, 'm²', [['FloArm DeckCoat PU-1', 1.8], ['FloArm Primer 1290', 0.25]]]] },

@@ -23,7 +23,7 @@ function ProjectContacts() {
       <PageHead title="Contacts" crumbs={[
         { label: 'Projects', to: '/projects' }, { label: project.name, to: '/projects/$id', params: { id: project.id } }, { label: 'Contacts' },
       ]} />
-      <p className="muted" style={{ marginTop: -8 }}>Everyone at the account, consultant, PMC, EPC, and the applicators and distributors on this project’s opportunities.</p>
+      <p className="muted" style={{ marginTop: -8 }}>Everyone at the account, architect, PMC, EPC, and the applicators and distributors on this project’s opportunities.</p>
       {companies.length ? (
         <div className="grid two">
           {companies.map((c) => (

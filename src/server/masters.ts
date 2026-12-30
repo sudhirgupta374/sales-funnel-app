@@ -6,7 +6,7 @@ import '@tanstack/react-start/server-only'
 // - Every change is written to audit_log.
 import { and, asc, desc, eq, inArray, ne, sql } from 'drizzle-orm'
 import type { DB } from './db.ts'
-import { applicationAreas, auditLog, companies, contacts, masterItems, opportunities, probabilityWeights, products, projectConsultants, projects, users, type PublicUser } from './schema.ts'
+import { applicationAreas, auditLog, companies, contacts, masterItems, opportunities, probabilityWeights, products, projects, users, type PublicUser } from './schema.ts'
 import type { Weights } from '../lib/probability.ts'
 import { clean } from './fields.ts'
 import { NotFoundError, ValidationError } from './errors.ts'
@@ -111,6 +111,12 @@ export async function saveMasterItem(db: DB, user: PublicUser, kind: string, id:
     const changes = diff(prev, values)
     if (!Object.keys(changes).length) return prev
     const [row] = await db.update(masterItems).set({ ...values, updatedAt: new Date() }).where(eq(masterItems.id, prev.id)).returning()
+    // Companies keep these as names: a rename follows through to them
+    if (row.name !== prev.name) {
+      const follow: Record<string, ('accountType' | 'coverage' | 'focusedSector' | 'headOffice' | 'regionalOffice')[]> =
+        { accountType: ['accountType'], coverage: ['coverage'], focusedSector: ['focusedSector'], city: ['headOffice', 'regionalOffice'] }
+      for (const f of follow[k] ?? []) await db.update(companies).set({ [f]: row.name }).where(sql`lower(${companies[f]}) = lower(${prev.name})`)
+    }
     await audit(db, user, 'master', row.id, `${def.one}: ${row.name}`, 'updated', changes)
     return row
   } catch (err) {
@@ -133,8 +139,8 @@ export async function setMasterActive(db: DB, user: PublicUser, id: number, acti
 const companyCols = {
   id: companies.id, kind: companies.kind, name: companies.name, city: companies.city, state: companies.state,
   remarks: companies.remarks, accountType: companies.accountType, coverage: companies.coverage, focusedSector: companies.focusedSector,
-  paymentTermId: companies.paymentTermId,
-  isApplicator: companies.isApplicator, isDistributor: companies.isDistributor, roleIds: companies.roleIds, sapCustomerCode: companies.sapCustomerCode,
+  paymentTermId: companies.paymentTermId, headOffice: companies.headOffice, regionalOffice: companies.regionalOffice, turnoverCr: companies.turnoverCr,
+  isApplicator: companies.isApplicator, isDistributor: companies.isDistributor, sapCustomerCode: companies.sapCustomerCode,
   active: companies.active, createdBy: companies.createdBy, createdAt: companies.createdAt, updatedAt: companies.updatedAt,
 }
 
@@ -157,7 +163,7 @@ export async function listCompanies(db: DB, kind?: string) {
 export async function listCompanyOptions(db: DB) {
   return db.select({
     id: companies.id, kind: companies.kind, name: companies.name, active: companies.active, accountType: companies.accountType,
-    isApplicator: companies.isApplicator, isDistributor: companies.isDistributor, roleIds: companies.roleIds, sapCustomerCode: companies.sapCustomerCode,
+    isApplicator: companies.isApplicator, isDistributor: companies.isDistributor, sapCustomerCode: companies.sapCustomerCode,
     paymentTermId: companies.paymentTermId,
   }).from(companies).orderBy(sql`lower(${companies.name})`)
 }
@@ -180,38 +186,40 @@ export async function similarCompanies(db: DB, kind: string, name: string, excep
 
 const yes = (v: unknown) => v === true || v === 'true' || v === 'on' || v === '1' || v === 1
 
+/** A name from a master list, written the way the master spells it (case-insensitive match); '' stays ''. */
+async function masterName(db: DB, kind: MasterKind, value: unknown, label: string, prev?: string | null) {
+  const v = String(value ?? '').trim()
+  if (!v) return ''
+  const rows = await db.select({ name: masterItems.name, active: masterItems.active }).from(masterItems).where(eq(masterItems.kind, kind))
+  const hit = rows.find((r) => r.name.toLowerCase() === v.toLowerCase())
+  if (!hit || (!hit.active && hit.name.toLowerCase() !== String(prev ?? '').toLowerCase())) throw new ValidationError(`${label}: “${v}” is not in the list`)
+  return hit.name
+}
+
 /**
- * The editable fields of a company of one kind, cleaned: account-only fields, channel-partner type (PA / PBA / both),
- * consultant roles. Names get each word capitalised, account pick-lists sentence case.
+ * The editable fields of a company of one kind, cleaned. Accounts: name, type, coverage, sector, offices, turnover, SAP code,
+ * payment terms. Channel partners: name, SAP code, PA / PBA, payment terms, turnover.
+ * Names get each word capitalised; pick-lists are spelled as in their masters.
  */
-async function companyData(db: DB, kind: CompanyKind, input: Record<string, unknown>, partial: boolean) {
+async function companyData(db: DB, kind: CompanyKind, input: Record<string, unknown>, partial: boolean, prev?: Record<string, any>) {
   const data = clean('company', input, { partial })
-  // Accounts: name, type, coverage, sector, SAP code, payment terms. Channel partners: name, SAP code, PA / PBA, payment terms.
-  // Consultants: name, roles, state / city, remarks.
-  if (kind !== 'account') for (const f of ['accountType', 'coverage', 'focusedSector']) delete data[f]
-  if (kind === 'consultant') { delete data.sapCustomerCode; delete data.paymentTermId }
-  else {
-    for (const f of ['city', 'state', 'remarks']) delete data[f]
-    if (data.paymentTermId) await requireMaster(db, 'paymentTerm', data.paymentTermId, 'Payment terms')
-  }
+  for (const f of ['city', 'state', 'remarks']) delete data[f]
+  if (kind !== 'account') for (const f of ['accountType', 'coverage', 'focusedSector', 'headOffice', 'regionalOffice']) delete data[f]
+  if (data.paymentTermId) await requireMaster(db, 'paymentTerm', data.paymentTermId, 'Payment terms')
   if (typeof data.name === 'string') data.name = tidyName(data.name, 'title')
-  for (const f of ['accountType', 'coverage', 'focusedSector']) if (typeof data[f] === 'string') data[f] = tidyName(data[f], 'sentence')
+  const lists: [string, MasterKind, string][] = [['accountType', 'accountType', 'Account type'], ['coverage', 'coverage', 'Coverage'],
+    ['focusedSector', 'focusedSector', 'Focused sector'], ['headOffice', 'city', 'Head office'], ['regionalOffice', 'city', 'Regional office']]
+  for (const [f, k, label] of lists) if (f in data) data[f] = await masterName(db, k, data[f], label, prev?.[f])
+  if (data.turnoverCr != null && Number(data.turnoverCr) < 0) throw new ValidationError('Annual turnover can’t be negative')
   if (kind === 'partner') {
     if (!partial || 'isApplicator' in input) data.isApplicator = yes(input.isApplicator)
     if (!partial || 'isDistributor' in input) data.isDistributor = yes(input.isDistributor)
   }
-  if (kind === 'consultant' && (!partial || 'roleIds' in input)) {
-    const raw = input.roleIds
-    const ids = [...new Set((Array.isArray(raw) ? raw : String(raw ?? '').split(',')).map(Number).filter((n) => Number.isInteger(n) && n > 0))]
-    for (const r of ids) await requireMaster(db, 'consultantRole', r, 'Consultant role')
-    data.roleIds = ids
-  }
   return data
 }
 
-function checkCompanyType(kind: CompanyKind, c: { isApplicator?: boolean; isDistributor?: boolean; roleIds?: number[] }) {
+function checkCompanyType(kind: CompanyKind, c: { isApplicator?: boolean; isDistributor?: boolean }) {
   if (kind === 'partner' && !c.isApplicator && !c.isDistributor) throw new ValidationError('Tick whether the channel partner is an applicator (PA), a distributor (PBA), or both')
-  if (kind === 'consultant' && !(c.roleIds ?? []).length) throw new ValidationError('Choose at least one consultant role')
 }
 
 export async function createCompany(db: DB, user: PublicUser, kind: string, input: Record<string, unknown>, allowDuplicate = false) {
@@ -245,7 +253,7 @@ export async function updateCompany(db: DB, user: PublicUser, id: number, input:
   requireRole(user, 'admin')
   const prev = await getCompany(db, id)
   const k = prev.kind as CompanyKind
-  const data = await companyData(db, k, input, true)
+  const data = await companyData(db, k, input, true, prev)
   checkCompanyType(k, { ...prev, ...data })
   if ('active' in input) data.active = input.active === true || input.active === 'true' || input.active === 'on'
   const changes = diff(prev, data)
@@ -434,14 +442,14 @@ export async function mergeDuplicateCompanies(db: DB) {
     const ids = dups.map((d) => d.id)
     await db.update(companies).set({
       isApplicator: list.some((c) => c.isApplicator), isDistributor: list.some((c) => c.isDistributor),
-      roleIds: [...new Set(list.flatMap((c) => c.roleIds ?? []))],
       accountType: keep.accountType || dups.find((d) => d.accountType)?.accountType || '',
       active: list.some((c) => c.active),
     }).where(eq(companies.id, keep.id))
     await db.update(contacts).set({ companyId: keep.id }).where(inArray(contacts.companyId, ids))
     await db.update(projects).set({ accountId: keep.id }).where(inArray(projects.accountId, ids))
     await db.update(projects).set({ epcId: keep.id }).where(inArray(projects.epcId, ids))
-    await db.update(projectConsultants).set({ companyId: keep.id }).where(inArray(projectConsultants.companyId, ids))
+    await db.update(projects).set({ architectId: keep.id }).where(inArray(projects.architectId, ids))
+    await db.update(projects).set({ pmcId: keep.id }).where(inArray(projects.pmcId, ids))
     await db.update(opportunities).set({ applicatorId: keep.id }).where(inArray(opportunities.applicatorId, ids))
     await db.update(opportunities).set({ distributorId: keep.id }).where(inArray(opportunities.distributorId, ids))
     await db.update(applicationAreas).set({ applicatorId: keep.id }).where(inArray(applicationAreas.applicatorId, ids))

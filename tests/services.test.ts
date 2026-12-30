@@ -95,12 +95,21 @@ describe('masters', () => {
     await expect(svc.createCompany(db, sales2, 'account', { name: 'LODHA DEVELOPERS LIMITED' })).rejects.toThrow(/Similar accounts already exist: Lodha Developers Pvt Ltd/)
     expect(await svc.similarCompanies(db, 'account', 'Lodha Developers')).toHaveLength(1)
     // Same name in another directory is fine, and "create anyway" is allowed
-    await expect(svc.createCompany(db, sales2, 'consultant', { name: 'Lodha Developers' })).rejects.toThrow(/at least one consultant role/)
-    await svc.createCompany(db, sales2, 'consultant', { name: 'Lodha Developers', roleIds: String(id('consultantRole', 'Architect')) })
+    await svc.createCompany(db, sales2, 'partner', { name: 'Lodha Developers', isApplicator: 'on' })
     await svc.createCompany(db, sales2, 'account', { name: 'Lodha Developers Ltd' }, true)
     await expect(svc.updateCompany(db, sales, accountId, { coverage: 'Regional' })).rejects.toThrow(/Not allowed/)
     const updated = await svc.updateCompany(db, admin, accountId, { coverage: 'Regional' })
     expect(updated.coverage).toBe('Regional')
+    // Pick-lists come from masters; offices from the Cities master; turnover in ₹ Cr
+    await expect(svc.updateCompany(db, admin, accountId, { coverage: 'Galactic' })).rejects.toThrow(/Coverage: “Galactic” is not in the list/)
+    await expect(svc.updateCompany(db, admin, accountId, { headOffice: 'Atlantis' })).rejects.toThrow(/Head office: “Atlantis” is not in the list/)
+    const offices = await svc.updateCompany(db, admin, accountId, { headOffice: 'mumbai', regionalOffice: 'Pune', turnoverCr: '1250.5' })
+    expect([offices.headOffice, offices.regionalOffice, offices.turnoverCr]).toEqual(['Mumbai', 'Pune', 1250.5])
+    // Renaming a master entry follows through to the accounts that use it
+    const regional = id('coverage', 'Regional')
+    await svc.saveMasterItem(db, admin, 'coverage', regional, { name: 'Regional (West)' })
+    expect((await svc.getCompany(db, accountId)).coverage).toBe('Regional (west)')
+    await svc.saveMasterItem(db, admin, 'coverage', regional, { name: 'Regional' })
   })
 
   test('anyone can add contacts; only admins delete them', async () => {
@@ -384,27 +393,32 @@ describe('opportunities, areas and product lines', () => {
     await expect(svc.winOpportunity(db, sales, o4.id, { input, areas: same })).rejects.toThrow(/already won/)
   })
 
-  test('directories: EPC from accounts, consultants per role, channel partners by type; products need approval; anyone adds competitors', async () => {
-    const arch = id('consultantRole', 'Architect'), pmcRole = id('consultantRole', 'Project management consultant')
+  test('directories: EPC, Architect and PMC from accounts by type, channel partners by type; products need approval; anyone adds competitors', async () => {
     // Channel partner: PA, PBA or both
     await expect(svc.createCompany(db, sales, 'partner', { name: 'Nobody Partners' })).rejects.toThrow(/applicator \(PA\), a distributor \(PBA\), or both/)
     const both = await svc.createCompany(db, sales, 'partner', { name: 'Aqua Floor Solutions', isApplicator: 'on', isDistributor: 'on' }, true)
     expect([both.isApplicator, both.isDistributor]).toEqual([true, true])
-    // Consultant with two roles
-    const firm = await svc.createCompany(db, sales, 'consultant', { name: 'Sterling Engineering', roleIds: `${arch},${pmcRole}` }, true)
-    const costOnly = await svc.createCompany(db, sales, 'consultant', { name: 'Cost Plus', roleIds: String(id('consultantRole', 'Cost consultant')) }, true)
+    // Architects and PMCs are accounts whose type feeds that project field
+    const archFirm = await svc.createCompany(db, sales, 'account', { name: 'Talati & Partners', accountType: 'Architect' }, true)
+    const firm = await svc.createCompany(db, sales, 'account', { name: 'Sterling Engineering', accountType: 'Consultant' }, true)
+    const pmcFirm = await svc.createCompany(db, sales, 'account', { name: 'Turner Project Management', accountType: 'PMC' }, true)
     // EPC must be an account of type EPC or Contractor
     const dev = await svc.createCompany(db, sales, 'account', { name: 'Godrej Properties', accountType: 'Developer' }, true)
     const epc = await svc.createCompany(db, sales, 'account', { name: 'Capacite Infraprojects', accountType: 'Contractor' }, true)
     const base = { name: 'Godrej Reserve', location: 'Vikhroli', accountId: dev.id, costCr: 300, businessSegmentId: id('businessSegment', 'BUILDINGS'), subSegmentId: id('subSegment', 'RESIDENTIAL'), projectTypeId: id('projectType', 'PRIVATE'), allowDuplicate: true }
     await expect(svc.createProject(db, sales, { ...base, epcId: dev.id })).rejects.toThrow(/EPC \/ civil contractor/)
-    await expect(svc.createProject(db, sales, { ...base, epcId: epc.id, [`consultant_${pmcRole}`]: costOnly.id })).rejects.toThrow(/Project management consultant is not valid/)
-    const p = await svc.createProject(db, sales, { ...base, epcId: epc.id, [`consultant_${arch}`]: firm.id, [`consultant_${pmcRole}`]: firm.id })
+    await expect(svc.createProject(db, sales, { ...base, epcId: epc.id, pmcId: firm.id })).rejects.toThrow(/PMC \(an account/)
+    await expect(svc.createProject(db, sales, { ...base, epcId: epc.id, architectId: firm.id })).rejects.toThrow(/Architect \(an account/)
+    const p = await svc.createProject(db, sales, { ...base, epcId: epc.id, architectId: archFirm.id, pmcId: pmcFirm.id })
     let d = await svc.getProject(db, sales, p.id)
-    expect([d.epcName, d.consultants.map((c) => [c.roleId, c.name])]).toEqual(['Capacite Infraprojects', [[arch, 'Sterling Engineering'], [pmcRole, 'Sterling Engineering']]])
-    await svc.updateProject(db, sales, p.id, { [`consultant_${pmcRole}`]: '' })
+    expect([d.epcName, d.architectName, d.pmcName]).toEqual(['Capacite Infraprojects', 'Talati & Partners', 'Turner Project Management'])
+    await svc.updateProject(db, sales, p.id, { pmcId: '' })
     d = await svc.getProject(db, sales, p.id)
-    expect(d.consultants.map((c) => c.roleId)).toEqual([arch])
+    expect([d.architectName, d.pmcName]).toEqual(['Talati & Partners', ''])
+    // An admin can point another type at a field (e.g. Consultant → Architect)
+    await svc.saveMasterItem(db, admin, 'accountType', id('accountType', 'Consultant'), { tag: 'architect' })
+    await svc.updateProject(db, sales, p.id, { architectId: firm.id })
+    await svc.saveMasterItem(db, admin, 'accountType', id('accountType', 'Consultant'), { tag: 'none' })
     // Opportunity: PA must be an applicator, PBA a distributor
     await expect(svc.createOpportunity(db, sales, p.id, { noCompetitor: 'yes', name: 'X', expectedConv: '2027-01', distributorId: firm.id })).rejects.toThrow(/Distributor \(PBA\) is not valid/)
     await svc.createOpportunity(db, sales, p.id, { noCompetitor: 'yes', name: 'Y', expectedConv: '2027-01', applicatorId: both.id, distributorId: both.id })
@@ -445,7 +459,7 @@ describe('opportunities, areas and product lines', () => {
   test('names are tidied: masters in sentence case, companies with each word capitalised', async () => {
     const st = await svc.saveMasterItem(db, admin, 'projectStatus', null, { name: 'PRE TENDER STAGE' })
     expect(st.name).toBe('Pre tender stage')
-    const c = await svc.createCompany(db, sales, 'consultant', { name: 'SHAH & PARTNERS CIDCO CONSULTANTS LLP', accountType: 'DEVELOPER', roleIds: String(id('consultantRole', 'Cost consultant')) }, true)
+    const c = await svc.createCompany(db, sales, 'account', { name: 'SHAH & PARTNERS CIDCO CONSULTANTS LLP', accountType: 'CONSULTANT' }, true)
     expect(c.name).toBe('Shah & Partners CIDCO Consultants LLP')
     const acc = await svc.createCompany(db, sales, 'account', { name: 'mmrda', accountType: 'GOVT BODY' }, true)
     expect([acc.name, acc.accountType]).toEqual(['MMRDA', 'Govt body'])

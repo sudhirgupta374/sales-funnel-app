@@ -1,41 +1,54 @@
 // Company directories: the picker used on project/opportunity forms (with quick add) and the create dialog
 // with the ~90% duplicate check.
-import { Fragment, useEffect, useId, useState } from 'react'
-import { StateCityFields } from './StateCity.tsx'
+import { useEffect, useId, useState } from 'react'
 import { ErrorBox, Field, Modal, SearchSelect, useFeedback, useSubmit, type FieldProps } from './ui.tsx'
 import { createCompanyFn, listCompanyOptionsFn, similarCompaniesFn } from '../lib/api.ts'
-import { ACCOUNT_LISTS, COMPANY_KINDS, isEpcType, type CompanyKind } from '../lib/masters.ts'
+import { accountTypeField, COMPANY_KINDS, type AccountField, type CompanyKind, type MasterKind } from '../lib/masters.ts'
 import { masterOptions, mastersOf, useMeta } from '../lib/session.ts'
 import type { Meta } from '../server/services.ts'
 
 export type CompanyOption = {
   id: number; kind: string; name: string; active: boolean; sapCustomerCode?: string; paymentTermId?: number | null
-  accountType?: string; isApplicator?: boolean; isDistributor?: boolean; roleIds?: number[]
+  accountType?: string; isApplicator?: boolean; isDistributor?: boolean
+}
+
+/** Names from a master as select options (active ones, plus the current value if it was deactivated or isn't in the list). */
+function nameOptions(meta: Meta, kind: MasterKind, current?: string | null, label?: (m: { name: string; parentId: number | null }) => string): [string, string][] {
+  const rows = mastersOf(meta, kind)
+  const opts: [string, string][] = rows.filter((m) => m.active || m.name.toLowerCase() === String(current ?? '').toLowerCase())
+    .map((m) => [m.name, (label ? label(m) : m.name) + (m.active ? '' : ' (inactive)')])
+  if (current && !rows.some((m) => m.name.toLowerCase() === current.toLowerCase())) opts.unshift([current, `${current} (not in the list)`])
+  return opts
 }
 
 /**
- * The fields of each directory. Accounts: name, type, coverage, sector, SAP code, payment terms.
- * Channel partners: name, SAP code, PA / PBA, payment terms. Consultants: name (state / city and roles added by the dialogs), remarks.
+ * The fields of each directory. Accounts: name, type, coverage, sector, offices, turnover, SAP code, payment terms.
+ * Channel partners: name, SAP code, PA / PBA, payment terms, turnover.
  */
-export function companyFields(kind: CompanyKind, meta: Meta, paymentTermId?: number | null): FieldProps[] {
+export function companyFields(kind: CompanyKind, meta: Meta, current: Partial<Record<string, any>> = {}): FieldProps[] {
   const name: FieldProps = { name: 'name', label: 'Name', required: true }
   const code: FieldProps = { name: 'sapCustomerCode', label: 'SAP customer code' }
-  const terms: FieldProps = { name: 'paymentTermId', label: 'Payment terms', type: 'select', options: masterOptions(meta, 'paymentTerm', paymentTermId),
+  const terms: FieldProps = { name: 'paymentTermId', label: 'Payment terms', type: 'select', options: masterOptions(meta, 'paymentTerm', current.paymentTermId),
     hint: 'Filled in on SPAs billed to them' }
+  const turnover: FieldProps = { name: 'turnoverCr', label: 'Annual turnover (₹ Cr)', type: 'number' }
+  const stateName = (id: number | null) => (id ? meta.masters.find((m) => m.id === id)?.name ?? '' : '')
+  const city = (m: { name: string; parentId: number | null }) => `${m.name} (${stateName(m.parentId)})`
   if (kind === 'account') return [
     name,
-    { name: 'accountType', label: 'Account type', type: 'select', options: ACCOUNT_LISTS.accountTypes, hint: 'EPC and Contractor accounts can be picked as a project’s EPC / civil contractor' },
-    { name: 'coverage', label: 'Coverage', type: 'select', options: ACCOUNT_LISTS.coverage },
-    { name: 'focusedSector', label: 'Focused sector', type: 'select', options: ACCOUNT_LISTS.focusedSectors },
-    code, terms,
+    { name: 'accountType', label: 'Account type', type: 'select', options: nameOptions(meta, 'accountType', current.accountType),
+      hint: 'The type decides which project field the account can be picked in (EPC, Architect, PMC)' },
+    { name: 'coverage', label: 'Coverage', type: 'select', options: nameOptions(meta, 'coverage', current.coverage) },
+    { name: 'focusedSector', label: 'Focused sector', type: 'select', options: nameOptions(meta, 'focusedSector', current.focusedSector) },
+    { name: 'headOffice', label: 'Head office', type: 'select', options: nameOptions(meta, 'city', current.headOffice, city) },
+    { name: 'regionalOffice', label: 'Regional office', type: 'select', options: nameOptions(meta, 'city', current.regionalOffice, city) },
+    turnover, code, terms,
   ]
-  if (kind === 'partner') return [
+  return [
     name, code,
     { name: 'isApplicator', label: 'Applicator (PA)', type: 'checkbox' },
     { name: 'isDistributor', label: 'Distributor (PBA)', type: 'checkbox' },
-    terms,
+    terms, turnover,
   ]
-  return [name, { name: 'remarks', label: 'Remarks', type: 'textarea', wide: true }]
 }
 
 /** Optional key contacts typed in while creating an account or channel partner. */
@@ -60,34 +73,15 @@ function ContactRows({ rows, onChange }: { rows: NewContact[]; onChange: (rows: 
   )
 }
 
-/** Consultant roles as tick chips (posted as a comma-separated `roleIds`). */
-export function RolePicker({ value, onChange, disabled }: { value: number[]; onChange: (ids: number[]) => void; disabled?: boolean }) {
-  const meta = useMeta()
-  const roles = mastersOf(meta, 'consultantRole').filter((r) => r.active || value.includes(r.id))
-  return (
-    <div className="field wide">
-      <label>Roles *</label>
-      <input type="hidden" name="roleIds" value={value.join(',')} />
-      <div className="chips">
-        {roles.map((r) => (
-          <label key={r.id} className={`chip ${value.includes(r.id) ? 'on' : ''}`}>
-            <input type="checkbox" disabled={disabled} checked={value.includes(r.id)}
-              onChange={(e) => onChange(e.target.checked ? [...value, r.id] : value.filter((x) => x !== r.id))} />
-            {r.name}
-          </label>
-        ))}
-      </div>
-      <div className="hint">A consultant can have several roles; each role is a field on the project form.</div>
-    </div>
-  )
-}
-
 /** Does a company fit a picker? (e.g. only EPC / contractor accounts, only applicators, only architects) */
 export type CompanyFilter = (c: CompanyOption) => boolean
-export const isEpcAccount: CompanyFilter = (c) => c.kind === 'account' && isEpcType(c.accountType)
+/** Accounts whose type feeds a project field (EPC / civil contractor, Architect, PMC). */
+export const accountFor = (meta: Meta, field: AccountField): CompanyFilter => {
+  const types = mastersOf(meta, 'accountType')
+  return (c) => c.kind === 'account' && accountTypeField(types, c.accountType) === field
+}
 export const isApplicatorPartner: CompanyFilter = (c) => c.kind === 'partner' && !!c.isApplicator
 export const isDistributorPartner: CompanyFilter = (c) => c.kind === 'partner' && !!c.isDistributor
-export const hasRole = (roleId: number): CompanyFilter => (c) => c.kind === 'consultant' && (c.roleIds ?? []).includes(roleId)
 
 /** Live list of existing names that look like `name` (same directory). */
 export function useSimilar(load: (name: string) => Promise<{ name: string }[]>, name: string) {
@@ -114,22 +108,21 @@ export function SimilarWarning({ matches, what }: { matches: { name: string; own
 
 export function CompanyCreateDialog({ kind, initialName = '', preset = {}, onClose, onCreated }: {
   kind: CompanyKind; initialName?: string
-  /** starting values, e.g. { accountType: 'EPC' }, { isApplicator: true }, { roleIds: [3] } */
-  preset?: { accountType?: string; isApplicator?: boolean; isDistributor?: boolean; roleIds?: number[] }
+  /** starting values, e.g. { accountType: 'EPC' }, { isApplicator: true } */
+  preset?: { accountType?: string; isApplicator?: boolean; isDistributor?: boolean }
   onClose: () => void; onCreated: (c: CompanyOption) => void
 }) {
   const { toast } = useFeedback()
   const [name, setName] = useState(initialName)
   const meta = useMeta()
-  const [roleIds, setRoleIds] = useState<number[]>(preset.roleIds ?? [])
   const [people, setPeople] = useState<NewContact[]>([blankContact()])
   const matches = useSimilar((n) => similarCompaniesFn({ data: { kind, name: n } }), name)
   const { busy, error, onSubmit } = useSubmit(async (data) => {
-    const input = kind === 'consultant' ? data : { ...data, contacts: people.filter((p) => p.name.trim() || p.phone.trim() || p.email.trim()) }
+    const input = { ...data, contacts: people.filter((p) => p.name.trim() || p.phone.trim() || p.email.trim()) }
     const c = await createCompanyFn({ data: { kind, input, allowDuplicate: matches.length > 0 } })
     toast(`${COMPANY_KINDS[kind].one[0].toUpperCase()}${COMPANY_KINDS[kind].one.slice(1)} added`)
     onCreated({ id: c.id, kind: c.kind, name: c.name, active: c.active, accountType: c.accountType, isApplicator: c.isApplicator, isDistributor: c.isDistributor,
-      roleIds: c.roleIds, sapCustomerCode: c.sapCustomerCode, paymentTermId: c.paymentTermId })
+      sapCustomerCode: c.sapCustomerCode, paymentTermId: c.paymentTermId })
     onClose()
   })
   return (
@@ -137,9 +130,9 @@ export function CompanyCreateDialog({ kind, initialName = '', preset = {}, onClo
       <form onSubmit={onSubmit}>
         <div className="form-grid">
           {companyFields(kind, meta).map((f) => f.name === 'name'
-            ? <Fragment key="name"><Field {...f} value={name} onChange={setName} />{kind === 'consultant' ? <StateCityFields isNew /> : null}</Fragment>
+            ? <Field key="name" {...f} value={name} onChange={setName} />
             : <Field key={f.name} {...f} defaultValue={(preset as Record<string, unknown>)[f.name] as string | boolean | undefined} />)}
-          {kind === 'consultant' ? <RolePicker value={roleIds} onChange={setRoleIds} /> : <ContactRows rows={people} onChange={setPeople} />}
+          <ContactRows rows={people} onChange={setPeople} />
         </div>
         <SimilarWarning matches={matches} what={COMPANY_KINDS[kind].label.toLowerCase()} />
         <ErrorBox error={error} />
