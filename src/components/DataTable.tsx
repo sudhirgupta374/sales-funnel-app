@@ -4,7 +4,7 @@
 // (see useTableState), so it survives going into a record and coming back.
 import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
-import { ListToolbar, MonthPicker, fmtMonth, fmtNum, matchesSearch } from './ui.tsx'
+import { ListToolbar, MonthPicker, fmtMonth, fmtNum, matchesSearch, useListScroll } from './ui.tsx'
 export { matchesSearch }
 
 export interface DColumn<T> {
@@ -56,6 +56,7 @@ export function DataTable<T extends { id?: number | string }>({ columns, rows, o
   toolbar?: ReactNode; panel?: ReactNode; summary?: ReactNode
 }) {
   const cols = columns.filter(Boolean) as DColumn<T>[]
+  const wrap = useListScroll()
   const [inner, setInner] = useState<TableState>({})
   const state = outer ?? inner
   const setState = (s: TableState) => (onState ? onState(s) : setInner(s))
@@ -107,7 +108,7 @@ export function DataTable<T extends { id?: number | string }>({ columns, rows, o
           <button type="button" className="link" onClick={() => setState({ ...state, f: {} })}>Clear column filters</button>
         </div>
       ) : null}
-      <div className="table-wrap">
+      <div className="table-wrap" ref={wrap}>
         <table>
           <thead>
             <tr>

@@ -500,6 +500,69 @@ export function FiltersButton({ open, onToggle, count }: { open: boolean; onTogg
 }
 
 
+/**
+ * A list's table scrolls inside its own box that fits the screen, so the column headers (and the total row) stay in view.
+ * Scrolling down hides the toolbar rows (search, Filters…) for more room; scrolling up brings them back.
+ */
+export function useListScroll(shown = true) {
+  const ref = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    const el = ref.current
+    if (!el || el.closest('.modal')) return
+    const fit = () => {
+      const room = window.innerHeight - Math.max(el.getBoundingClientRect().top, 0) - 16
+      el.style.maxHeight = `${Math.max(320, Math.round(room))}px`
+    }
+    // Only the user's own scrolling decides: down hides the toolbar (and it stays hidden, also at the end of the list),
+    // up shows it. Moves the app causes itself (the box growing when the toolbar hides) are ignored.
+    let last = el.scrollTop
+    let quietUntil = 0
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const setHidden = (hide: boolean) => {
+      const body = document.body.classList
+      if (hide === body.contains('list-scrolled')) return
+      if (hide && el.scrollTop < 40) return
+      body.toggle('list-scrolled', hide)
+      quietUntil = Date.now() + 400
+      clearTimeout(timer)
+      timer = setTimeout(() => { fit(); last = el.scrollTop }, 220) // after the toolbar has slid away / back
+    }
+    const onWheel = (e: WheelEvent) => { if (Math.abs(e.deltaY) > 2) setHidden(e.deltaY > 0) }
+    let touchY = 0
+    const onTouchStart = (e: TouchEvent) => { touchY = e.touches[0]?.clientY ?? 0 }
+    const onTouchMove = (e: TouchEvent) => {
+      const y = e.touches[0]?.clientY ?? 0
+      if (Math.abs(y - touchY) > 8) { setHidden(y < touchY); touchY = y }
+    }
+    const onScroll = () => { // scrollbar dragging and keys (no wheel / touch event)
+      const st = el.scrollTop
+      if (Date.now() < quietUntil) { last = st; return }
+      if (st <= 0) setHidden(false)
+      else if (st > last + 4) setHidden(true)
+      else if (st < last - 4) setHidden(false)
+      last = st
+    }
+    fit()
+    el.addEventListener('wheel', onWheel, { passive: true })
+    el.addEventListener('touchstart', onTouchStart, { passive: true })
+    el.addEventListener('touchmove', onTouchMove, { passive: true })
+    el.addEventListener('scroll', onScroll, { passive: true })
+    window.addEventListener('resize', fit)
+    window.addEventListener('scroll', fit, { passive: true })
+    return () => {
+      clearTimeout(timer)
+      el.removeEventListener('wheel', onWheel)
+      el.removeEventListener('touchstart', onTouchStart)
+      el.removeEventListener('touchmove', onTouchMove)
+      el.removeEventListener('scroll', onScroll)
+      window.removeEventListener('resize', fit)
+      window.removeEventListener('scroll', fit)
+      document.body.classList.remove('list-scrolled')
+    }
+  }, [shown])
+  return ref
+}
+
 export interface Column<T> { label: string; render: (row: T) => ReactNode; num?: boolean; footer?: ReactNode }
 
 export function Table<T extends { id?: number | string }>({ columns, rows: all, onRow, empty = 'Nothing here yet.', footer = false, search, toolbar, panel, summary }: {
@@ -512,6 +575,7 @@ export function Table<T extends { id?: number | string }>({ columns, rows: all, 
   const cols = columns.filter(Boolean) as Column<T>[]
   const [q, setQ] = useState('')
   const rows = search && q ? all.filter((r) => matchesSearch(search.text(r), q)) : all
+  const wrap = useListScroll(rows.length > 0)
   const box = search || toolbar || summary ? <>
     <ListToolbar search={search ? { value: q, onChange: setQ, placeholder: search.placeholder } : undefined}
       summary={q ? `${rows.length} of ${all.length}` : summary}>{toolbar}</ListToolbar>
@@ -520,7 +584,7 @@ export function Table<T extends { id?: number | string }>({ columns, rows: all, 
   if (!rows.length) return <>{box}<div className="table-wrap"><div className="empty">{all.length ? 'Nothing matches the search.' : empty}</div></div></>
   return (
     <>{box}
-    <div className="table-wrap">
+    <div className="table-wrap" ref={wrap}>
       <table>
         <thead><tr>{cols.map((c, i) => <th key={i} className={c.num ? 'num' : ''}>{c.label}</th>)}</tr></thead>
         <tbody>

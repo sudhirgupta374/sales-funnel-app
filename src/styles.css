@@ -123,14 +123,20 @@ legend { font-weight: 650; padding: 0 6px; }
 .filters .field.search { width: 240px; }
 
 /* tables */
-.table-wrap { overflow-x: auto; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); }
+.table-wrap { overflow: auto; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); overscroll-behavior: contain; }
 table { border-collapse: collapse; width: 100%; }
 th, td { padding: 8px 10px; border-bottom: 1px solid var(--border); text-align: left; vertical-align: top; }
-th { background: var(--surface-2); font-size: 12px; font-weight: 650; color: var(--muted); white-space: nowrap; position: sticky; top: 0; }
+th { background: var(--surface-2); font-size: 12px; font-weight: 650; color: var(--muted); white-space: nowrap; position: sticky; top: 0; z-index: 2; box-shadow: 0 1px 0 var(--border); }
 tbody tr:last-child td { border-bottom: 0; }
 tbody tr.clickable { cursor: pointer; }
 tbody tr.clickable:hover { background: var(--surface-2); }
-tfoot td { font-weight: 650; background: var(--surface-2); border-top: 2px solid var(--border); border-bottom: 0; }
+tfoot td { font-weight: 650; background: var(--surface-2); border-top: 2px solid var(--border); border-bottom: 0; position: sticky; bottom: 0; z-index: 1; box-shadow: 0 -1px 0 var(--border); }
+/* Wide lists: the first column (code / name) stays in place when scrolling sideways */
+.table-wrap th:first-child, .table-wrap td:first-child { position: sticky; left: 0; }
+.table-wrap tbody td:first-child { background: var(--surface); z-index: 1; }
+.table-wrap tbody tr.clickable:hover td:first-child { background: var(--surface-2); }
+.table-wrap thead th:first-child { z-index: 3; }
+.table-wrap tfoot td:first-child { z-index: 2; }
 .empty { padding: 28px; text-align: center; color: var(--muted); }
 
 .badge { display: inline-block; padding: 1px 8px; border-radius: 999px; font-size: 12px; font-weight: 600; background: var(--surface-2); color: var(--muted); white-space: nowrap; }
@@ -428,7 +434,9 @@ input[type=number]::-webkit-inner-spin-button,
 input[type=number]::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
 
 /* Lists: one toolbar row (search · Filters · actions · summary on the right), so the list keeps the space */
-.list-toolbar { margin-bottom: 8px; }
+.list-toolbar { margin-bottom: 8px; max-height: 240px; transition: max-height .2s ease, opacity .2s ease, margin .2s ease; }
+/* Scrolling down a list hides its toolbar (not while typing in it); scrolling up brings it back */
+body.list-scrolled .list-toolbar:not(:focus-within) { max-height: 0; opacity: 0; margin-bottom: 0; overflow: hidden; pointer-events: none; }
 .list-toolbar .field.search { margin: 0; }
 .list-toolbar .field.search input { width: 100%; }
 .toolbar-summary { margin-left: auto; white-space: nowrap; font-size: 13px; }
