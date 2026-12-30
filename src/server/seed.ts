@@ -126,6 +126,26 @@ export async function tidyReference(db: DB) {
   }
 }
 
+// The starting lists below are written in capitals (as in the old Excel tracker); they get the app's spelling when first added
+// ("IN-PROCESS" → "In-process", "WET AREAS" → "Wet areas"). Only these built-in lists are re-spelled; what users type is kept as typed.
+const STARTER_SHORT = new Set(['PMC', 'EPC', 'PA', 'PBA', 'IT', 'PU', 'MMA', 'NA', 'RCC', 'HDPE', 'PVC', 'MEP', 'MCGM', 'LLP', 'HO', 'RO', 'MMRDA', 'CIDCO'])
+const STARTER_SMALL = new Set(['a', 'an', 'and', 'of', 'the', 'for', 'in', 'on', 'at', 'to', 'by', 'or'])
+function starterName(input: string, style: 'sentence' | 'title' | null): string {
+  const s = String(input ?? '').replace(/\s+/g, ' ').trim()
+  if (!style) return s
+  const cap = (w: string) => w.charAt(0).toUpperCase() + w.slice(1).toLowerCase()
+  let first = true
+  return s.replace(/[\p{L}\p{N}&/'.]+/gu, (w) => {
+    const isFirst = first
+    first = false
+    if (/[\d&/]/.test(w)) return w
+    if (STARTER_SHORT.has(w.replace(/[.']/g, '').toUpperCase())) return w.toUpperCase()
+    if (/\p{Ll}/u.test(w) && /\p{Lu}/u.test(w.slice(1))) return w
+    if (style === 'title') return !isFirst && STARTER_SMALL.has(w.toLowerCase()) ? w.toLowerCase() : cap(w)
+    return isFirst ? cap(w) : w.toLowerCase()
+  })
+}
+
 export async function seedReference(db: DB) {
   await db.insert(settings).values([
     { key: 'fy_start_month', value: '4' },
@@ -139,7 +159,7 @@ export async function seedReference(db: DB) {
     seeded.add(kind)
     const parents = PARENT_KIND[kind] ? await idsByName(db, PARENT_KIND[kind]!) : null
     await db.insert(masterItems).values(rows.map((r, i) => ({
-      kind, name: r.name, tag: r.tag ?? '', flag: r.flag ?? false, minValue: r.minValue ?? null, maxValue: r.maxValue ?? null,
+      kind, name: starterName(r.name, kind === 'unit' ? null : kind === 'competitor' || kind === 'state' || kind === 'city' ? 'title' : 'sentence'), tag: r.tag ?? '', flag: r.flag ?? false, minValue: r.minValue ?? null, maxValue: r.maxValue ?? null,
       locked: r.locked ?? false, sortOrder: i + 1, parentId: r.parent ? parents!.get(r.parent) ?? null : null,
     })))
   }

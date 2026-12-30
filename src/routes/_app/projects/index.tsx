@@ -58,7 +58,7 @@ function Projects() {
           title="Sheet 1: open opportunities · Sheet 2: won & lost — in the sales-log layout, following the Filters panel">Export log</a>
         <Link className="btn primary" to="/projects/new">+ New project</Link>
       </PageHead>
-      <ListToolbar search={{ id: 'project-q', value: q, onChange: setQ, placeholder: 'Search project, account, contact…' }}
+      <ListToolbar search={{ id: 'project-q', value: q, onChange: setQ, placeholder: 'Search code, project, account, contact…' }}
         summary={<>{plural(rows.length, 'project')} · open value {fmtL(openValue)}</>}>
         <FiltersButton open={showFilters} onToggle={() => setShowFilters((v) => !v)} count={activeFilters} />
         {activeFilters ? <Link to="/projects" search={(s) => ({ q: s.q, t: s.t, dropped: s.dropped })}>Clear filters</Link> : null}
@@ -81,6 +81,7 @@ function Projects() {
         onRow={(r) => navigate({ to: '/projects/$id', params: { id: r.id } })}
         empty={filtered ? 'No projects match these filters.' : 'No projects yet. Click “+ New project” to add one.'}
         columns={[
+          { key: 'ref', label: 'Code', sort: (r) => r.code ?? '', render: (r) => <span className="code">{r.code}</span> },
           { key: 'name', label: 'Project', sort: (r) => r.name.toLowerCase(), filter: 'values', value: (r) => (r.mustWin ? 'Must win' : 'Not must win'),
             render: (r) => <div>{r.mustWin ? <span title="Must win">★ </span> : null}<strong>{r.name}</strong></div>, footer: (list) => `${plural(list.length, 'project')}` },
           { key: 'account', label: 'Account', sort: (r) => (r.accountName ?? '').toLowerCase(), filter: 'values', value: (r) => r.accountName ?? '', render: (r) => r.accountName },

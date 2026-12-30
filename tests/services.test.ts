@@ -108,7 +108,7 @@ describe('masters', () => {
     // Renaming a master entry follows through to the accounts that use it
     const regional = id('coverage', 'Regional')
     await svc.saveMasterItem(db, admin, 'coverage', regional, { name: 'Regional (West)' })
-    expect((await svc.getCompany(db, accountId)).coverage).toBe('Regional (west)')
+    expect((await svc.getCompany(db, accountId)).coverage).toBe('Regional (West)')
     await svc.saveMasterItem(db, admin, 'coverage', regional, { name: 'Regional' })
   })
 
@@ -440,7 +440,7 @@ describe('opportunities, areas and product lines', () => {
 
     // Competitors: anyone adds, with the duplicate check
     await expect(svc.addCompetitor(db, sales, 'fosroc')).rejects.toThrow(/Similar competitors already exist: Fosroc/)
-    const comp = await svc.addCompetitor(db, sales, 'pidilite industries')
+    const comp = await svc.addCompetitor(db, sales, 'Pidilite  Industries ')
     expect(comp.name).toBe('Pidilite Industries')
     await expect(svc.saveMasterItem(db, sales, 'competitor', comp.id, { name: 'X' })).rejects.toThrow(/Not allowed/)
     m = await svc.listMasters(db)
@@ -456,15 +456,28 @@ describe('opportunities, areas and product lines', () => {
     await expect(svc.getCompany(db, b.id)).rejects.toThrow(/not found/)
   })
 
-  test('names are tidied: masters in sentence case, companies with each word capitalised', async () => {
-    const st = await svc.saveMasterItem(db, admin, 'projectStatus', null, { name: 'PRE TENDER STAGE' })
-    expect(st.name).toBe('Pre tender stage')
-    const c = await svc.createCompany(db, sales, 'account', { name: 'SHAH & PARTNERS CIDCO CONSULTANTS LLP', accountType: 'CONSULTANT' }, true)
-    expect(c.name).toBe('Shah & Partners CIDCO Consultants LLP')
-    const acc = await svc.createCompany(db, sales, 'account', { name: 'mmrda', accountType: 'GOVT BODY' }, true)
-    expect([acc.name, acc.accountType]).toEqual(['MMRDA', 'Govt body'])
+  test('names are kept exactly as typed (only stray spaces go); codes are set by the database', async () => {
+    const st = await svc.saveMasterItem(db, admin, 'projectStatus', null, { name: '  PRE TENDER   STAGE ' })
+    expect(st.name).toBe('PRE TENDER STAGE')
+    const c = await svc.createCompany(db, sales, 'account', { name: 'Delhi Metro Rail Corporation (DMRC)', accountType: 'CONSULTANT' }, true)
+    expect([c.name, c.accountType]).toEqual(['Delhi Metro Rail Corporation (DMRC)', 'Consultant'])
+    const caps = await svc.createCompany(db, sales, 'partner', { name: 'SAFE ENTERPRISES', isApplicator: 'on' }, true)
+    expect(caps.name).toBe('SAFE ENTERPRISES')
     const comp = await svc.saveMasterItem(db, admin, 'competitor', null, { name: 'DR. FIXIT' })
-    expect(comp.name).toBe('Dr. Fixit')
+    expect(comp.name).toBe('DR. FIXIT')
+    // Readable codes: AC- / CP- per directory, PR- per project, project code + /nn per opportunity (copies get the next number)
+    expect(c.code).toMatch(/^AC-\d{5}$/)
+    expect(caps.code).toMatch(/^CP-\d{5}$/)
+    const acc = await svc.createCompany(db, sales, 'account', { name: 'Codes Test Developers' }, true)
+    expect(Number(acc.code!.slice(3))).toBe(Number(c.code!.slice(3)) + 1)
+    const p = await svc.createProject(db, sales, { name: 'Codes Test Tower', location: 'Thane', accountId: acc.id, costCr: 300, businessSegmentId: id('businessSegment', 'BUILDINGS'),
+      subSegmentId: id('subSegment', 'RESIDENTIAL'), projectTypeId: id('projectType', 'PRIVATE'), allowDuplicate: true })
+    const d = await svc.getProject(db, sales, p.id)
+    expect(d.code).toMatch(/^PR-\d{5}$/)
+    const o1 = await svc.createOpportunity(db, sales, p.id, { noCompetitor: 'yes', name: 'Basement', expectedConv: '2027-03' })
+    const o2 = await svc.createOpportunity(db, sales, p.id, { noCompetitor: 'yes', name: 'Terrace', expectedConv: '2027-03' })
+    const [a, b] = await Promise.all([svc.getOpportunity(db, sales, o1.id), svc.getOpportunity(db, sales, o2.id)])
+    expect([a.code, b.code]).toEqual([`${d.code}/01`, `${d.code}/02`])
   })
 
   test('project contacts gather every linked company', async () => {
@@ -573,7 +586,8 @@ describe('opportunities, areas and product lines', () => {
       lines: [{ productId: A, consumption: 2, rate: 100 }, { productId: B, consumption: 1, rate: 50 }] }])
     for (const n of ['Note 1', 'Note 2', 'Note 3', 'Note 4']) await svc.addNote(db, sales, projectId, n, oid)
     const { header, rows } = await svc.exportOpenLog(db, sales)
-    expect(header).toHaveLength(36)
+    expect(header).toHaveLength(37) // the agreed layout, plus the opportunity code as the last column
+    expect(header.at(-1)).toBe('OPPORTUNITY CODE')
     const col = (h: string) => header.indexOf(h as never)
     const mine = rows.filter((r) => r[col('PROJECT NAME')] === 'Lodha World Towers' && String(r[col('REMARKS / ACTIVITY SO FAR')]).startsWith('Sampling done'))
     expect(mine.map((r) => [r[col('PRODUCT NAME')], r[col('TOTAL MATERIAL VAL (LACS)')]])).toEqual([['AquaArm 2C-P:-25Kgs', 2], ['AquaArm 1K:-25Kgs', 0.5]])
@@ -597,7 +611,7 @@ describe('opportunities, areas and product lines', () => {
       reason2Id: id('lostReason', 'Specification'), ourPosition: 'L1', against: String(sika), competitorPosition: 'L2',
       durationMonths: 2, execStart: '2027-05', tripartite: 'no', techService: 'no', closeRemarks: 'Good win', quotationValueL: 120 }, new Date(2026, 3, 10))
     const logs = await svc.exportLogs(db, sales)
-    expect(logs.wonLost.header).toHaveLength(39)
+    expect(logs.wonLost.header).toHaveLength(40) // 39 agreed columns + OPPORTUNITY CODE
     const wcol = (h: string) => logs.wonLost.header.indexOf(h)
     const wl = logs.wonLost.rows.filter((r) => r[wcol('REMARKS')] === 'Good win')
     expect(wl.map((r) => [r[wcol('WIN/LOSS MONTH')], r[wcol('WIN/LOSS YEAR')], r[wcol('TOTAL MATERIAL VALUE (LACS)')], r[wcol('QUOTATION VAL (LACS)')],
@@ -617,8 +631,8 @@ describe('opportunities, areas and product lines', () => {
     const wb = new ExcelJS.Workbook()
     await wb.xlsx.load(file as never)
     const head = wb.worksheets[0].getRow(1)
-    expect((head.getCell(36).fill as { fgColor?: { argb?: string } }).fgColor?.argb).toBe('FF1F5FBF')
-    expect(head.getCell(37).fill).toBeUndefined()
+    expect((head.getCell(37).fill as { fgColor?: { argb?: string } }).fgColor?.argb).toBe('FF1F5FBF')
+    expect(head.getCell(38).fill).toBeUndefined()
   })
 
   test('win probability: status base % + weightage points, shown as 10 / 30 / 70', async () => {
@@ -745,7 +759,7 @@ describe('states, cities and the closed lists', () => {
     expect(m.filter((x) => x.kind === 'state').length).toBe(36)
     expect(m.some((x) => x.kind === 'city' && x.name === 'Navi Mumbai' && x.parentId === mh.id)).toBe(true)
     await expect(svc.addCity(db, sales, mh.id, 'navi mumbaii')).rejects.toThrow(/Similar cities/)
-    const c = await svc.addCity(db, sales, mh.id, 'kharghar')
+    const c = await svc.addCity(db, sales, mh.id, 'Kharghar')
     expect([c.name, c.parentId]).toEqual(['Kharghar', mh.id])
     // A user's default state and city
     const u = await svc.updateUser(db, admin, sales.id, { state: 'Maharashtra', city: 'Navi Mumbai' })

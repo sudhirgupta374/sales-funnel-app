@@ -253,7 +253,7 @@ export async function listProjects(db: DB, user: PublicUser, f: ProjectFilters =
   if (f.dropped !== 'all') where.push(eq(projects.dropped, !!f.dropped))
   if (f.q) {
     const like = `%${f.q.replace(/[%_\\]/g, (c) => '\\' + c)}%`
-    where.push(or(ilike(projects.name, like), ilike(companies.name, like), ilike(projects.contactName, like), ilike(projects.city, like), ilike(projects.location, like)))
+    where.push(or(ilike(projects.name, like), ilike(projects.code, like), ilike(companies.name, like), ilike(projects.contactName, like), ilike(projects.city, like), ilike(projects.location, like)))
   }
   const rows = await db.select({ ...projectCols, accountName: companies.name }).from(projects)
     .innerJoin(users, eq(users.id, projects.ownerId)).leftJoin(companies, eq(companies.id, projects.accountId))
@@ -830,7 +830,7 @@ async function splitCore(t: DB, o: Opportunity, areas: { id: number; qty: number
   const won = stageOf(m, o.salesStatusId) === 'won'
   const part = (v: number | null) => (v == null ? null : Number((v * share).toFixed(4)))
   const rest = (v: number | null) => (v == null ? null : Number((v - (part(v) ?? 0)).toFixed(4)))
-  const { id: _id, createdAt: _c, updatedAt: _u, ...copy } = o
+  const { id: _id, code: _code, createdAt: _c, updatedAt: _u, ...copy } = o
   const ownSuffix = o.applicatorId ? ` – ${names.get(o.applicatorId) ?? ''}` : null
   const base = ownSuffix && o.name.toLowerCase().endsWith(ownSuffix.toLowerCase()) ? o.name.slice(0, -ownSuffix.length) : o.name
   const newName = withApplicator(base, names.get(applicatorId) ?? '')
@@ -967,7 +967,7 @@ export async function listClosedOpportunities(db: DB, user: PublicUser, stage: '
   const statusIds = [...m.values()].filter((x) => x.kind === 'salesStatus' && x.tag === stage).map((x) => x.id)
   if (!statusIds.length) return []
   const rows = await db.select({
-    id: opportunities.id, name: opportunities.name, projectId: projects.id, projectName: projects.name, ownerName: users.name, updatedAt: opportunities.updatedAt,
+    id: opportunities.id, code: opportunities.code, name: opportunities.name, projectId: projects.id, projectName: projects.name, ownerName: users.name, updatedAt: opportunities.updatedAt,
     ownerCluster: users.cluster, accountName: companies.name, salesStatusId: opportunities.salesStatusId, outcomeMonth: opportunities.outcomeMonth,
     lostReasonId: opportunities.lostReasonId, winReasonId: opportunities.winReasonId, closeRemarks: opportunities.closeRemarks, specStatusId: opportunities.specStatusId,
     wonValueL: opportunities.wonValueL, applicatorId: opportunities.applicatorId, distributorId: opportunities.distributorId,
@@ -1066,10 +1066,10 @@ const PROJECT_COLS = ['REGION', 'CLUSTER', 'STATE', 'CITY', 'SALES PERSON', 'CLI
   'EPC / CIVIL CONTRACTOR', 'PA / APPLICATOR NAME', 'PBA / DISTRIBUTOR NAME', 'PRODUCT SEGMENT', 'PRODUCT NAME', 'AREA OF APPLICATION',
   'QTY (AREA)', 'UNIT'] as const
 export const OPEN_LOG_HEADER = ['SN', 'LOG MONTH', 'LOG YEAR', ...PROJECT_COLS, 'TOTAL MATERIAL VAL (LACS)', 'EXPECTED CONV MONTH', 'CONV YEAR',
-  'WINNING PROBABLITY', 'REMARKS / ACTIVITY SO FAR', 'KEY CONTACT PERSON', 'CONTACT NUMBER'] as const
+  'WINNING PROBABLITY', 'REMARKS / ACTIVITY SO FAR', 'KEY CONTACT PERSON', 'CONTACT NUMBER', 'OPPORTUNITY CODE'] as const
 export const WON_LOST_HEADER = ['SN', 'WIN/LOSS MONTH', 'WIN/LOSS YEAR', ...PROJECT_COLS, 'TOTAL MATERIAL VALUE (LACS)', 'QUOTATION VAL (LACS)',
   'WON / LOST', 'MYK POSITION', 'WON / LOST AGAINST', 'COMPETITOR POSITION', 'MAIN REASON FOR WIN / LOSS', 'SECOND REASON FOR WIN / LOSS',
-  'THIRD REASON FOR WIN / LOSS', 'REMARKS'] as const
+  'THIRD REASON FOR WIN / LOSS', 'REMARKS', 'OPPORTUNITY CODE'] as const
 
 const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
 const splitMonth = (key: string | null | undefined): [string, number | ''] => {
@@ -1144,7 +1144,7 @@ export async function exportLogs(db: DB, user: PublicUser, f: ProjectFilters = {
         const prob = probs.get(o.id)
         for (const it of items) {
           open.push([0, logMon, logYear, ...projectCells(it.pa, ...(it.cells as [Cell, Cell, Cell, Cell, Cell])), it.value, convMon, convYear,
-            prob ? `${prob.level.pct}%` : '', remarks, p.contactName, p.contactPhone])
+            prob ? `${prob.level.pct}%` : '', remarks, p.contactName, p.contactPhone, o.code ?? ''])
         }
       } else {
         const [mon, year] = splitMonth(o.outcomeMonth)
@@ -1153,7 +1153,7 @@ export async function exportLogs(db: DB, user: PublicUser, f: ProjectFilters = {
         items.forEach((it, i) => {
           wonLost.push([0, mon, year, ...projectCells(it.pa, ...(it.cells as [Cell, Cell, Cell, Cell, Cell])), it.value,
             i === 0 && o.quotationValueL != null ? o.quotationValueL : '', stage === 'won' ? 'WON' : 'LOST', o.ourPosition, against,
-            o.noCompetitor ? 'NA' : o.competitorPosition, main, name(o.reason2Id) || (main ? 'NA' : ''), name(o.reason3Id) || (main ? 'NA' : ''), [o.closeRemarks, o.remarks].filter(Boolean).join('\n')])
+            o.noCompetitor ? 'NA' : o.competitorPosition, main, name(o.reason2Id) || (main ? 'NA' : ''), name(o.reason3Id) || (main ? 'NA' : ''), [o.closeRemarks, o.remarks].filter(Boolean).join('\n'), o.code ?? ''])
         })
       }
     }

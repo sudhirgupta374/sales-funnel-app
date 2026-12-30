@@ -137,7 +137,7 @@ export async function setMasterActive(db: DB, user: PublicUser, id: number, acti
 
 // ---------- companies & contacts ----------
 const companyCols = {
-  id: companies.id, kind: companies.kind, name: companies.name, city: companies.city, state: companies.state,
+  id: companies.id, code: companies.code, kind: companies.kind, name: companies.name, city: companies.city, state: companies.state,
   remarks: companies.remarks, accountType: companies.accountType, coverage: companies.coverage, focusedSector: companies.focusedSector,
   paymentTermId: companies.paymentTermId, headOffice: companies.headOffice, regionalOffice: companies.regionalOffice, turnoverCr: companies.turnoverCr,
   isApplicator: companies.isApplicator, isDistributor: companies.isDistributor, sapCustomerCode: companies.sapCustomerCode,
@@ -162,7 +162,7 @@ export async function listCompanies(db: DB, kind?: string) {
 /** id, kind, name for every company: the dropdown options on project and opportunity forms. */
 export async function listCompanyOptions(db: DB) {
   return db.select({
-    id: companies.id, kind: companies.kind, name: companies.name, active: companies.active, accountType: companies.accountType,
+    id: companies.id, code: companies.code, kind: companies.kind, name: companies.name, active: companies.active, accountType: companies.accountType,
     isApplicator: companies.isApplicator, isDistributor: companies.isDistributor, sapCustomerCode: companies.sapCustomerCode,
     paymentTermId: companies.paymentTermId,
   }).from(companies).orderBy(sql`lower(${companies.name})`)

@@ -38,7 +38,7 @@ function OrderPage() {
   }
   return (
     <div>
-      <PageHead title={`Order · ${o.projectName} › ${o.name}`} crumbs={[
+      <PageHead title={`Order ${o.code ?? ''} · ${o.projectName} › ${o.name}`} crumbs={[
         { label: 'Order in hand', to: '/oih' }, { label: o.projectName, to: '/projects/$id', params: { id: o.projectId } },
         { label: o.name, to: '/opportunities/$id', params: { id: o.id } }, { label: 'Order' },
       ]} />

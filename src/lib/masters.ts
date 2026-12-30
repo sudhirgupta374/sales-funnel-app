@@ -61,7 +61,7 @@ export const MASTER_KINDS = {
 
 } satisfies Record<string, MasterKindDef>
 export type MasterKind = keyof typeof MASTER_KINDS
-/** How a master's names are capitalised (see textcase.ts); units keep exactly what was typed. */
+/** (No longer changes case: names are kept as typed, see textcase.ts.) */
 export const masterCase = (kind: MasterKind): 'sentence' | 'title' | null =>
   kind === 'unit' ? null : kind === 'competitor' || kind === 'state' || kind === 'city' ? 'title' : 'sentence'
 /** Lost reason given to the unawarded rest of a partially won opportunity. */

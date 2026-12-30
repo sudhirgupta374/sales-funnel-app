@@ -77,7 +77,7 @@ function OpportunityPage() {
 
   return (
     <div>
-      <PageHead title={o.name} crumbs={[
+      <PageHead title={`${o.code ?? ''} · ${o.name}`} crumbs={[
         { label: 'Projects', to: '/projects' },
         { label: o.projectName, to: '/projects/$id', params: { id: o.projectId } },
         { label: o.name },

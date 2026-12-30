@@ -472,3 +472,5 @@ table.projections .pexec { width: 150px; white-space: nowrap; }
 .org-row .spacer { flex: 1; }
 .org-report .filters .field:has(.chips) { width: auto; }
 .org-report .chips { display: flex; flex-wrap: wrap; gap: 4px 14px; align-items: center; min-height: 36px; }
+/* Readable record codes (AC-00001, PR-00001/02) */
+.code { font-variant-numeric: tabular-nums; white-space: nowrap; color: var(--muted); font-size: 13px; }

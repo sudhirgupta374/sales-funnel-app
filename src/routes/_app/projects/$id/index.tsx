@@ -63,7 +63,7 @@ function ProjectPage() {
 
   return (
     <div>
-      <PageHead title={p.name} crumbs={[{ label: 'Projects', to: '/projects' }, { label: p.name }]}>
+      <PageHead title={`${p.code ?? ''} · ${p.name}`} crumbs={[{ label: 'Projects', to: '/projects' }, { label: p.name }]}>
         {p.dropped ? <button type="button" onClick={restore}>Restore project</button> : null}
         {p.canDrop ? <button type="button" onClick={() => setDialog('drop')} title="Every opportunity is lost or dropped: take the project off the list (it stays under Dropped)">Drop project</button> : null}
         {p.canDelete || admin ? <button type="button" className="danger" onClick={() => setDialog('delete')}>Delete</button> : null}
@@ -142,9 +142,10 @@ function Opportunities({ project: p, onRow }: { project: ProjectDetail; onRow: (
   const now = thisMonth()
   return (
     <Table rows={p.opportunities} onRow={(o) => onRow(o.id)} footer
-      search={{ placeholder: 'Search opportunity, PA / PBA…', text: (o) => [o.name, o.applicatorName, o.distributorName, masterName(meta, o.salesStatusId)].join(' ') }}
+      search={{ placeholder: 'Search opportunity, PA / PBA…', text: (o) => [o.code, o.name, o.applicatorName, o.distributorName, masterName(meta, o.salesStatusId)].join(' ') }}
       empty="No opportunities yet. Click “+ Add opportunity” to add one for each package or tender on this project."
       columns={[
+        { label: 'Code', render: (o) => <span className="code">{o.code}</span> },
         { label: 'Opportunity', render: (o) => <strong>{o.name}</strong>, footer: 'Total' },
         { label: 'PA / PBA', render: (o) => <>{o.applicatorName ? <div><span className="muted">PA </span>{o.applicatorName}</div> : null}
           {o.distributorName ? <div><span className="muted">PBA </span>{o.distributorName}</div> : null}</> },

@@ -42,7 +42,7 @@ function Directory() {
   const [showInactive, setShowInactive] = useState(false)
   const def = COMPANY_KINDS[kind]
   const needle = q.trim().toLowerCase()
-  const shown = rows.filter((r) => (showInactive || r.active) && (!needle || [r.name, r.city, r.state, r.remarks, r.sapCustomerCode].some((v) => (v ?? '').toLowerCase().includes(needle))))
+  const shown = rows.filter((r) => (showInactive || r.active) && (!needle || [r.code, r.name, r.headOffice, r.regionalOffice, r.sapCustomerCode].some((v) => (v ?? '').toLowerCase().includes(needle))))
   const setOpen = (id?: number) => navigate({ search: (prev) => ({ ...prev, open: id }), replace: true })
 
   return (
@@ -50,13 +50,14 @@ function Directory() {
       <PageHead title={def.label} info={`Anyone can add a ${def.one} and its contacts. ${admin ? 'As an admin you can edit and deactivate entries.' : 'Only admins can edit or deactivate entries.'}`}>
         <button type="button" className="primary" onClick={() => setAdding(true)}>+ New {def.one}</button>
       </PageHead>
-      <ListToolbar search={{ value: q, onChange: setQ, placeholder: `Search ${def.label.toLowerCase()}, city, SAP code…` }}
+      <ListToolbar search={{ value: q, onChange: setQ, placeholder: `Search ${def.label.toLowerCase()}, code, city, SAP code…` }}
         summary={needle || showInactive ? `${shown.length} of ${rows.length}` : `${shown.length} ${shown.length === 1 ? def.one : def.label.toLowerCase()}`}>
         <label className="check-inline"><input type="checkbox" checked={showInactive} onChange={(e) => setShowInactive(e.target.checked)} /> Show inactive</label>
       </ListToolbar>
       <DataTable rows={shown} state={tableState} onState={setTableState} onRow={(r) => setOpen(r.id)}
         empty={needle ? 'No matches.' : `No ${def.label.toLowerCase()} yet.`}
         columns={[
+          { key: 'ref', label: 'Code', sort: (r) => r.code ?? '', render: (r) => <span className="code">{r.code}</span> },
           { key: 'name', label: 'Name', sort: (r) => r.name.toLowerCase(),
             render: (r) => <div><strong>{r.name}</strong>{r.active ? null : <> <Badge text="Inactive" kind="bad" /></>}</div> },
           kind === 'account' && { key: 'type', label: 'Type', sort: (r) => r.accountType, filter: 'values', value: (r) => r.accountType, render: (r) => r.accountType },
@@ -100,7 +101,7 @@ function CompanyDialog({ id, onClose, onChanged }: { id: number; onClose: () => 
   if (!company) return <Modal title="Loading…" onClose={onClose}>{loadError ? <ErrorBox error={loadError} /> : <Loading />}</Modal>
   const kind = company.kind as CompanyKind
   return (
-    <Modal title={company.name} onClose={onClose}>
+    <Modal title={`${company.code ?? ''} · ${company.name}`} onClose={onClose}>
       <form onSubmit={details.onSubmit}>
         <fieldset disabled={!admin}>
           <legend>{COMPANY_KINDS[kind]?.one ?? kind}</legend>

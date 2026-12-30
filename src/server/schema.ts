@@ -87,6 +87,7 @@ export const masterItems = pgTable('master_items', {
 /** The company directories: accounts (incl. EPCs, architects, PMCs) and channel partners. */
 export const companies = pgTable('companies', {
   id: serial('id').primaryKey(),
+  code: text('code'), // AC-00001 / CP-00001, set by the database when the row is added; never changes or gets reused
   kind: text('kind').notNull(),
   name: text('name').notNull(),
   city: str('city'),
@@ -110,7 +111,7 @@ export const companies = pgTable('companies', {
   createdBy: integer('created_by').references(() => users.id, { onDelete: 'set null' }),
   createdAt: created(),
   updatedAt: updated(),
-}, (t) => [index('companies_kind').on(t.kind)])
+}, (t) => [index('companies_kind').on(t.kind), uniqueIndex('companies_code').on(t.code)])
 
 export const contacts = pgTable('contacts', {
   id: serial('id').primaryKey(),
@@ -171,6 +172,8 @@ const masterRef = (name: string) => integer(name).references(() => masterItems.i
 export const projects = pgTable('projects', {
   id: serial('id').primaryKey(),
   ownerId: integer('owner_id').notNull().references(() => users.id),
+  code: text('code'), // PR-00001, set by the database
+  oppSeq: integer('opp_seq').notNull().default(0), // last opportunity number used under this project (PR-00001/01, /02 …)
   name: text('name').notNull(),
   accountId: companyRef('account_id'),
   projectTypeId: masterRef('project_type_id'),
@@ -194,11 +197,12 @@ export const projects = pgTable('projects', {
   dropReason: str('drop_reason'),
   createdAt: created(),
   updatedAt: updated(),
-}, (t) => [index('projects_owner').on(t.ownerId), index('projects_account').on(t.accountId)])
+}, (t) => [index('projects_owner').on(t.ownerId), index('projects_account').on(t.accountId), uniqueIndex('projects_code').on(t.code)])
 
 export const opportunities = pgTable('opportunities', {
   id: serial('id').primaryKey(),
   projectId: integer('project_id').notNull().references(() => projects.id, { onDelete: 'cascade' }),
+  code: text('code'), // project code + /nn, e.g. PR-00001/02, set by the database
   name: text('name').notNull(),
   salesStatusId: integer('sales_status_id').notNull().references(() => masterItems.id),
   expectedConv: str('expected_conv'), // YYYY-MM
@@ -234,7 +238,7 @@ export const opportunities = pgTable('opportunities', {
   oihReason: str('oih_reason'), // a partial award's balance: the opportunity it was split from
   createdAt: created(),
   updatedAt: updated(),
-}, (t) => [index('opportunities_project').on(t.projectId)])
+}, (t) => [index('opportunities_project').on(t.projectId), uniqueIndex('opportunities_code').on(t.code)])
 
 export const opportunityCompetitors = pgTable('opportunity_competitors', {
   opportunityId: integer('opportunity_id').notNull().references(() => opportunities.id, { onDelete: 'cascade' }),

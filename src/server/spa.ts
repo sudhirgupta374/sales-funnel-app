@@ -31,6 +31,7 @@ export interface SpaData {
   createdAt: string
   createdBy: string
   opportunity: string
+  code?: string // the opportunity's code, e.g. PR-00001/02 (older revisions have none)
   projectName?: string // for the file name (older revisions: taken from header.project)
   header: {
     customerSegment: string; region: string; state: string; project: string; contractor: string; orc: string
@@ -147,7 +148,7 @@ export async function createSpa(db: DB, user: PublicUser, opportunityId: number,
   const total = +lines.reduce((s, l) => s + l.billing, 0).toFixed(2)
   const [{ max }] = await db.select({ max: sql<number>`coalesce(max(${spas.revision}), 0)::int` }).from(spas).where(eq(spas.opportunityId, o.id))
   const data: SpaData = {
-    revision: max + 1, createdAt: new Date().toISOString(), createdBy: user.name, opportunity: o.name, projectName: project.name,
+    revision: max + 1, createdAt: new Date().toISOString(), createdBy: user.name, opportunity: o.name, code: o.code ?? undefined, projectName: project.name,
     header: {
       customerSegment: await masterName(db, 'customerSegment', input.customerSegmentId, 'Customer segment', true),
       // Region and MYKA state: of whoever makes the SPA (Team & settings)
@@ -198,7 +199,7 @@ export async function spaXlsx(d: SpaData) {
   }
   const h = d.header
   merge('A1:H1', 'MYK Arment Pvt Ltd - Special Price Approval', { bold: true })
-  merge('I1:J1', `SPA-${d.revision} · ${fmtDay(d.createdAt.slice(0, 10))}`, { bold: true, center: true })
+  merge('I1:J1', [`SPA-${d.revision}`, d.code, fmtDay(d.createdAt.slice(0, 10))].filter(Boolean).join(' · '), { bold: true, center: true })
   ws.getRow(1).height = 30
   const pairs: [string, string, string, string][] = [
     ['Customer Segment', '( Please mention the appropriate segment in the adjacent box like Contractor/Builder/Direct )', '', h.customerSegment],

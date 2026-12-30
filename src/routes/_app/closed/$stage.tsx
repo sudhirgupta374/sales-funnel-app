@@ -69,6 +69,7 @@ function Closed() {
         ) : null}
         onRow={(r) => navigate({ to: '/opportunities/$id', params: { id: r.id } })}
         columns={[
+          { key: 'ref', label: 'Code', sort: (r) => r.code ?? '', render: (r) => <span className="code">{r.code}</span> },
           { key: 'month', label: stage === 'won' ? 'Won month' : stage === 'lost' ? 'Lost month' : 'Month', sort: (r) => r.outcomeMonth, filter: 'month', value: (r) => r.outcomeMonth,
             render: (r) => fmtMonth(r.outcomeMonth), footer: 'Total' },
           { key: 'owner', label: 'Owner', sort: (r) => r.ownerName, filter: 'values', value: (r) => r.ownerName, render: (r) => r.ownerName },

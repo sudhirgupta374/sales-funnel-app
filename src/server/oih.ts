@@ -187,7 +187,7 @@ export async function listOrders(db: DB, user: PublicUser, f: { owner?: number; 
   const won = await wonStatusIds(db)
   if (!won.length) return []
   const rows = await db.select({
-    id: opportunities.id, name: opportunities.name, projectId: projects.id, projectName: projects.name, ownerId: projects.ownerId,
+    id: opportunities.id, code: opportunities.code, name: opportunities.name, projectId: projects.id, projectName: projects.name, ownerId: projects.ownerId,
     ownerName: users.name, accountName: companies.name, outcomeMonth: opportunities.outcomeMonth, oihStatus: opportunities.oihStatus,
     execStart: opportunities.execStart, durationMonths: opportunities.durationMonths, applicatorName: pa.name, distributorName: pba.name,
   }).from(opportunities).innerJoin(projects, eq(projects.id, opportunities.projectId)).innerJoin(users, eq(users.id, projects.ownerId))
@@ -224,7 +224,7 @@ export async function getOrder(db: DB, user: PublicUser, id: number) {
     byMonth.set(b.billedOn.slice(0, 7), (byMonth.get(b.billedOn.slice(0, 7)) ?? 0) + (b.packs * (l?.pricePerPack ?? 0)) / 1e5)
   }
   return {
-    id: o.id, name: o.name, projectId: o.projectId, projectName: o.projectName, ownerId: o.ownerId, ownerName: o.ownerName,
+    id: o.id, code: o.code, name: o.name, projectId: o.projectId, projectName: o.projectName, ownerId: o.ownerId, ownerName: o.ownerName,
     outcomeMonth: o.outcomeMonth, execStart: o.execStart, durationMonths: o.durationMonths, wonValueL: o.wonValueL,
     status: o.oihStatus as OihStatus, reason: o.oihReason, lines, totals: totals(lines), due: isDue(o.oihStatus, lines),
     billing: bills, projections: projs, billingByMonth: [...byMonth.entries()].sort((a, b) => b[0].localeCompare(a[0])).map(([month, valueL]) => ({ month, valueL })),
@@ -302,7 +302,7 @@ export async function listProjections(db: DB, user: PublicUser, f: { owner?: num
     ...cycleInfo, ...cycleMonths(cycleInfo.cycle), today, mode, canEdit: canProject(mode, cycleInfo.state, isManager(user)),
     orders: orders.map((o) => {
       const rows = (lines.get(o.id) ?? []).filter((l) => l.balancePacks > 0 || l.saved)
-      return { id: o.id, name: o.name, projectId: o.projectId, projectName: o.projectName, ownerId: o.ownerId, ownerName: o.ownerName,
+      return { id: o.id, code: o.code, name: o.name, projectId: o.projectId, projectName: o.projectName, ownerId: o.ownerId, ownerName: o.ownerName,
         oihStatus: o.oihStatus, execStart: o.execStart, durationMonths: o.durationMonths, due: isDue(o.oihStatus, rows), lines: rows }
     }).filter((o) => o.lines.length),
   }
@@ -412,7 +412,7 @@ const PROJECT_COLS = ['REGION', 'CLUSTER', 'STATE', 'CITY', 'SALES PERSON', 'CLI
 export const OIH_HEADER = ['SN', 'CONV MONTH', 'CONV YEAR', ...PROJECT_COLS, 'PRODUCT SEGMENT', 'PRODUCT NAME', 'AREA OF APPLICATION', 'QTY (AREA)', 'UNIT',
   'MATERIAL QTY', 'MAT UNIT', 'MAT PRICE PER UNIT (INR)', 'TOTAL MAT VALUE (LACS)', 'YTD MAT BILLED QTY', 'YTD MAT BILLED VAL (LACS)',
   'BAL MAT QTY', 'BAL MAT VAL (LACS)', 'CURRENT YEAR PROJ MAT QTY', 'CURRENT YEAR PROJ MAT VAL (LACS)', 'NEXT 3 MONTHS PROJ QTY',
-  'NEXT 3 MONTHS MAT VAL (LACS)', 'SPILL OVER MAT QTY', 'SPILL OVER MAT VAL (LACS)', 'REMARKS (IF ANY)']
+  'NEXT 3 MONTHS MAT VAL (LACS)', 'SPILL OVER MAT QTY', 'SPILL OVER MAT VAL (LACS)', 'REMARKS (IF ANY)', 'OPPORTUNITY CODE']
 
 /**
  * The OIH sheet, in the reporting format: one row per order and SKU (quantities in the material unit), following the
@@ -439,7 +439,7 @@ export async function exportOih(db: DB, user: PublicUser, f: ProjectFilters = {}
         +l.valueL.toFixed(4), q(l.ytdPacks, l), v(l.ytdPacks, l), q(l.balancePacks, l), v(l.balancePacks, l),
         q(l.cyPacks, l), v(l.cyPacks, l), q(l.next3Packs, l), v(l.next3Packs, l), q(l.spillPacks, l), v(l.spillPacks, l),
         [o.oihStatus !== 'active' ? `${OIH_STATUSES[o.oihStatus as OihStatus] ?? o.oihStatus}${o.oihReason ? `: ${o.oihReason}` : ''}` : '',
-          !userSaved(l) && l.balancePacks > 0 && PROJECTED.includes(o.oihStatus) ? 'Not confirmed' : '', o.closeRemarks].filter(Boolean).join('\n')])
+          !userSaved(l) && l.balancePacks > 0 && PROJECTED.includes(o.oihStatus) ? 'Not confirmed' : '', o.closeRemarks].filter(Boolean).join('\n'), o.code ?? ''])
     }
   }
   rows.forEach((r, i) => { r[0] = i + 1 })

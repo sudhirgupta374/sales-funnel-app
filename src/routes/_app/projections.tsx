@@ -56,7 +56,7 @@ function Projections() {
 
   const [q, setQ] = useState('')
   const orders = (search.due ? data.orders.filter((o) => o.due) : data.orders)
-    .filter((o) => matchesSearch([o.projectName, o.name, ...o.lines.map((l) => l.product)].join(' '), q))
+    .filter((o) => matchesSearch([o.code, o.projectName, o.name, ...o.lines.map((l) => l.product)].join(' '), q))
   const due = data.orders.filter((o) => o.due)
   const set = (k: 'owner' | 'order' | 'due') => (v: string) =>
     navigate({ search: (s) => ({ ...s, [k]: v ? (k === 'due' ? true : Number(v)) : undefined }), replace: true })

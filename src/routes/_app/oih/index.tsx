@@ -65,6 +65,7 @@ function Orders() {
         ) : null}
         onRow={(r) => navigate({ to: '/oih/$id', params: { id: r.id } })}
         empty={closedPage ? 'No short-closed or completed orders.' : 'No active or on-hold orders.'} columns={[
+          { key: 'ref', label: 'Code', sort: (r) => r.code ?? '', render: (r) => <span className="code">{r.code}</span> },
           { key: 'won', label: 'Won', sort: (r) => r.outcomeMonth, filter: 'month', value: (r) => r.outcomeMonth, render: (r) => fmtMonth(r.outcomeMonth), footer: 'Total' },
           { key: 'project', label: 'Order', sort: (r) => r.projectName.toLowerCase(), searchText: (r) => r.name,
             render: (r) => <div><strong>{r.projectName}</strong><div className="muted">{r.name}</div></div> },
