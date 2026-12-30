@@ -594,3 +594,11 @@ html.modal-open, html.modal-open body { overflow: hidden; }
   input[type="checkbox"], input[type="radio"] { min-height: 0; }
   .list-toolbar .check-inline { min-height: 0; }
 }
+.back-link { display: none; }
+@media (max-width: 860px) {
+  .back-link { display: inline-flex; align-items: center; min-height: 40px; margin: 0 0 6px 52px; padding: 0 12px; border: 1px solid var(--border);
+    border-radius: 999px; background: var(--surface); color: var(--text); font-weight: 500; font-size: 15px; max-width: calc(100% - 52px);
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .back-link:hover { text-decoration: none; }
+  .back-link + .crumbs { display: none; }
+}

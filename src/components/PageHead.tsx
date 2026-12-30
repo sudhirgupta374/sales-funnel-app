@@ -11,8 +11,13 @@ export function PageHead({ title, crumbs, children, info }: { title: ReactNode; 
   /** a short explanation, shown as an ⓘ tooltip next to the title (keeps the space for the list) */
   info?: string }) {
   const toggle = useContext(MenuContext)
+  const back = crumbs && crumbs.length > 1 ? [...crumbs.slice(0, -1)].reverse().find((c) => c.to) : undefined
   return (
     <>
+      {back ? (
+        // phones: one clear way back up, in place of the breadcrumb trail
+        <Link className="back-link" to={back.to as never} params={back.params as never}>‹ {back.label}</Link>
+      ) : null}
       {crumbs?.length ? (
         <nav className="crumbs" aria-label="Breadcrumb">
           {crumbs.map((c, i) => (
