@@ -565,7 +565,20 @@ export function useListScroll(shown = true) {
   const ref = useRef<HTMLDivElement>(null)
   useEffect(() => {
     const el = ref.current
-    if (!el || el.closest('.modal') || window.matchMedia('(max-width: 640px)').matches) return // phones: the page scrolls, lists are cards
+    if (!el || el.closest('.modal')) return
+    if (window.matchMedia('(max-width: 640px)').matches) { // phones: the page scrolls (lists are cards); the toolbar follows the page's direction
+      let lastY = window.scrollY
+      const onPage = () => {
+        if (document.documentElement.classList.contains('modal-open')) return
+        const y = window.scrollY, body = document.body.classList
+        if (y < 60) body.remove('list-scrolled')
+        else if (y > lastY + 6) body.add('list-scrolled')
+        else if (y < lastY - 6) body.remove('list-scrolled')
+        if (Math.abs(y - lastY) > 6 || y < 60) lastY = y
+      }
+      window.addEventListener('scroll', onPage, { passive: true })
+      return () => { window.removeEventListener('scroll', onPage); document.body.classList.remove('list-scrolled') }
+    }
     const fit = () => {
       const room = window.innerHeight - Math.max(el.getBoundingClientRect().top, 0) - 16
       el.style.maxHeight = `${Math.max(320, Math.round(room))}px`
@@ -674,6 +687,33 @@ export function Modal({ title, onClose, children, small }: { title: string; onCl
     ref.current?.querySelector<HTMLElement>('input:not(.select-proxy), select, textarea, .select-btn')?.focus()
     return () => document.removeEventListener('keydown', onKey)
   }, [onClose])
+  // While a dialog is open the page behind it doesn't scroll
+  useEffect(() => {
+    const html = document.documentElement
+    html.dataset.modals = String(Number(html.dataset.modals ?? 0) + 1)
+    html.classList.add('modal-open')
+    return () => {
+      const n = Number(html.dataset.modals ?? 1) - 1
+      html.dataset.modals = String(n)
+      if (n <= 0) html.classList.remove('modal-open')
+    }
+  }, [])
+  // Phones: the dialog's last row of buttons (Cancel / Save) is pinned to the bottom of the screen
+  useEffect(() => {
+    const box = ref.current
+    if (!box) return
+    const pin = () => {
+      // the main buttons: the last row with a primary (Save / Create…) button, else the last row
+      const rows = [...box.querySelectorAll<HTMLElement>('.form-actions')]
+      const main = [...rows].reverse().find((r) => r.querySelector('.primary')) ?? rows[rows.length - 1]
+      rows.forEach((r) => r.classList.toggle('pinned', r === main))
+      box.classList.toggle('has-pinned', !!main)
+    }
+    pin()
+    const watch = new MutationObserver(pin)
+    watch.observe(box, { childList: true, subtree: true })
+    return () => watch.disconnect()
+  }, [])
   if (typeof document === 'undefined') return null
   return createPortal(
     <div ref={back} className="modal-back" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose() }}>

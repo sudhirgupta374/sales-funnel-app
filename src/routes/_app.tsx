@@ -71,6 +71,7 @@ function AppLayout() {
           </div>
         </div>
       </aside>
+      {open ? <div className="nav-backdrop" aria-hidden="true" onClick={() => setOpen(false)} /> : null}
       <main className="main"><MenuContext.Provider value={() => setOpen((o) => !o)}><Outlet /></MenuContext.Provider></main>
     </div>
   )

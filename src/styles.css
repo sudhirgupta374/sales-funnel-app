@@ -519,11 +519,11 @@ table.projections .pexec { width: 150px; white-space: nowrap; }
   /* toolbars: search full width, buttons on one sideways-scrolling row */
   .list-toolbar { flex-wrap: wrap; }
   /* dialogs fill the screen */
-  .modal-back { padding: 0; align-items: stretch; }
+  .modal-back { padding: 0; align-items: flex-start; }
   .modal, .modal.small { width: 100%; max-width: none; min-height: 100%; border-radius: 0; margin: 0; }
   .form-grid { grid-template-columns: 1fr !important; }
   .form-grid .field.wide { grid-column: auto; }
-  .form-actions { position: sticky; bottom: 0; background: var(--bg); padding: 10px 0 calc(10px + env(safe-area-inset-bottom)); margin-bottom: 0; z-index: 3; }
+
   .form-actions button { flex: 1; min-height: 44px; }
   /* bigger touch targets */
   button, .btn, input, select, textarea, .select-btn { min-height: 40px; font-size: 16px; }
@@ -536,4 +536,26 @@ table.projections .pexec { width: 150px; white-space: nowrap; }
   /* rows of buttons (e.g. on an opportunity) stay on one line and scroll sideways */
   .summary .bar, .bar { flex-wrap: nowrap; overflow-x: auto; -webkit-overflow-scrolling: touch; padding-bottom: 2px; }
   .summary .bar > * { flex: 0 0 auto; }
+}
+
+/* Dialogs: the page behind doesn't scroll */
+html.modal-open, html.modal-open body { overflow: hidden; }
+.modal-back { overscroll-behavior: contain; }
+.nav-backdrop { display: none; }
+@media (max-width: 860px) {
+  /* tapping outside the open menu closes it */
+  .nav-backdrop { display: block; position: fixed; inset: 0; z-index: 29; background: rgba(10, 14, 20, .35); }
+  /* the ☰ menu button stays in the top-left corner on every page */
+  .menu-btn { position: fixed; top: calc(10px + env(safe-area-inset-top)); left: 10px; z-index: 28; background: var(--surface); box-shadow: var(--shadow); }
+  .crumbs, .page-head > div:first-child { padding-left: 52px; }
+  .master-tabs { flex-wrap: nowrap; overflow-x: auto; -webkit-overflow-scrolling: touch; padding-bottom: 4px; }
+  .master-tabs button { flex: 0 0 auto; white-space: nowrap; }
+}
+@media (max-width: 640px) {
+  /* the toolbar sticks to the top: it slides away while scrolling down and comes back as soon as you scroll up */
+  .list-toolbar { position: sticky; top: 0; z-index: 20; background: var(--bg); padding: 8px 0 8px 52px; margin-top: -8px; }
+  /* Cancel / Save stay at the bottom of the screen */
+  .modal .form-actions.pinned { position: fixed; left: 0; right: 0; bottom: 0; z-index: 60; margin: 0; padding: 10px 16px calc(10px + env(safe-area-inset-bottom));
+    background: var(--bg); border-top: 1px solid var(--border); box-shadow: 0 -4px 12px rgba(0,0,0,.06); }
+  .modal.has-pinned { padding-bottom: 96px; }
 }
