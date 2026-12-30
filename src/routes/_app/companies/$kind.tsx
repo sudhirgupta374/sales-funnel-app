@@ -70,8 +70,6 @@ function Directory() {
           { key: 'code', label: 'SAP code', sort: (r) => r.sapCustomerCode, render: (r) => r.sapCustomerCode },
           { key: 'terms', label: 'Payment terms', filter: 'values', value: (r) => masterName(meta, r.paymentTermId), render: (r) => masterName(meta, r.paymentTermId) },
           { key: 'contacts', label: 'Contacts', num: true, sort: (r) => r.contactCount, render: (r) => r.contactCount },
-          { key: 'by', label: 'Added by', sort: (r) => new Date(r.createdAt).getTime(), filter: 'values', value: (r) => r.createdByName ?? '',
-            render: (r) => <div>{r.createdByName ?? '–'}<div className="muted">{fmtDate(r.createdAt)}</div></div> },
         ]} />
       {adding ? <CompanyCreateDialog kind={kind} onClose={() => setAdding(false)} onCreated={() => router.invalidate()} /> : null}
       {open ? <CompanyDialog id={open} onClose={() => setOpen(undefined)} onChanged={() => router.invalidate()} /> : null}
