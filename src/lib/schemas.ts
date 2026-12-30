@@ -34,7 +34,7 @@ export type ProjectsSearch = z.infer<typeof projectsSearch>
 export const closedSearch = z.object({ owner: optId, from: optMonth, to: optMonth, t: z.string().max(4000).optional().catch(undefined) })
 export const newProjectSearch = z.object({ account: optId })
 export const mastersSearch = z.object({
-  tab: z.enum(['products', 'history', 'probability', ...MASTER_KIND_KEYS] as [string, ...string[]]).optional().catch(undefined),
+  tab: z.enum(['structure', 'products', 'history', 'probability', ...MASTER_KIND_KEYS] as [string, ...string[]]).optional().catch(undefined),
 })
 
 // ---------- path params ----------
@@ -103,6 +103,13 @@ export const copyOpportunity = z.object({
 
 export const deleteWithConfirm = z.object({ id, confirmName: z.string().max(200).optional() })
 export const dropProject = z.object({ id, reason: z.string().max(1000) })
+
+// ---------- sales structure ----------
+export const orgLevelInput = z.object({ id: id.nullable(), name: z.string().max(80), position: z.number().int().min(0).max(50).optional() })
+export const orgLevelMove = z.object({ id, dir: z.union([z.literal(-1), z.literal(1)]) })
+export const orgUnitInput = z.object({ id: id.nullable(), name: z.string().max(80), levelId: id, parentId: id.nullable() })
+export const orgUnitActive = z.object({ id, active: z.boolean() })
+export const orgSettingsInput = z.object({ regionLevelId: id.nullable().optional(), clusterLevelId: id.nullable().optional(), subtotalLevelIds: z.array(id).max(20).optional() })
 
 const dateOrEmpty = z.string().trim().regex(/^(\d{4}-\d{2}-\d{2})?$/).catch('')
 export const spaInput = z.object({

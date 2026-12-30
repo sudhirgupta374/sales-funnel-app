@@ -60,9 +60,11 @@ async function load() {
     ['akshay', 'Akshay Chandorkar (demo)', 'sales', 'CS_Repair Mumbai'],
   ] as const) {
     const city = territory.includes('Navi Mumbai') ? 'Navi Mumbai' : 'Mumbai'
-    const [u] = await db.insert(users).values({ name, email: `${key}${DOMAIN}`, passwordHash: hash, role, region: 'WEST1', cluster: 'MUMBAI', territory, state: 'Maharashtra', city })
+    // Placed on their territory in the sales structure (region / cluster follow from it)
+    const [unit] = territory ? await db.select({ id: schema.orgUnits.id }).from(schema.orgUnits).where(ilike(schema.orgUnits.name, territory)) : []
+    const [u] = await db.insert(users).values({ name, email: `${key}${DOMAIN}`, passwordHash: hash, role, region: 'West 1', cluster: 'Mumbai', territory, unitId: unit?.id ?? null, state: 'Maharashtra', city })
       .returning({ id: users.id, name: users.name, email: users.email, role: users.role, region: users.region, cluster: users.cluster, territory: users.territory,
-        state: users.state, city: users.city, active: users.active })
+        unitId: users.unitId, state: users.state, city: users.city, active: users.active })
     team[key] = u
   }
   // Competitors are an admin master; the demo manager stands in as the admin that adds them.

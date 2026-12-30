@@ -112,12 +112,6 @@ export async function saveMasterItem(db: DB, user: PublicUser, kind: string, id:
     if (!Object.keys(changes).length) return prev
     const [row] = await db.update(masterItems).set({ ...values, updatedAt: new Date() }).where(eq(masterItems.id, prev.id)).returning()
     await audit(db, user, 'master', row.id, `${def.one}: ${row.name}`, 'updated', changes)
-    // Users carry their cluster and territory by name: keep them in step with the master
-    if (k === 'cluster' && row.name !== prev.name) await db.update(users).set({ cluster: row.name }).where(eq(users.cluster, prev.name))
-    if (k === 'territory') {
-      const [c] = await db.select({ name: masterItems.name }).from(masterItems).where(eq(masterItems.id, row.parentId!))
-      await db.update(users).set({ territory: row.name, ...(c ? { cluster: c.name } : {}) }).where(eq(users.territory, prev.name))
-    }
     return row
   } catch (err) {
     if (isUnique(err)) throw new ValidationError(`“${values.name}” already exists`)

@@ -2,9 +2,9 @@ import { createFileRoute, redirect, useRouter } from '@tanstack/react-router'
 import { useState } from 'react'
 import { PageHead } from '../../components/PageHead.tsx'
 import { StateCityFields } from '../../components/StateCity.tsx'
-import { Badge, ErrorBox, Field, Loading, Modal, Table, useFeedback, useSubmit } from '../../components/ui.tsx'
+import { Badge, ErrorBox, Field, Loading, Modal, SearchSelect, Table, useFeedback, useSubmit } from '../../components/ui.tsx'
 import { createUserFn, listUsersFn, updateSettingsFn, updateUserFn } from '../../lib/api.ts'
-import { clustersOf, mastersOf, useMeta } from '../../lib/session.ts'
+import { clustersOf, useMeta } from '../../lib/session.ts'
 
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December']
 
@@ -79,10 +79,21 @@ function UserDialog({ user, clusters, onClose, onSaved }: { user: Partial<U>; cl
   const { toast } = useFeedback()
   const meta = useMeta()
   const isNew = !user.id
-  const territories = mastersOf(meta, 'territory')
-  const [territory, setTerritory] = useState(user.territory ?? '')
-  const t = territories.find((x) => x.name === territory)
-  const territoryCluster = t?.parentId ? meta.masters.find((m) => m.id === t.parentId)?.name ?? '' : ''
+  // Where the person sits in Masters → Sales structure (salespeople: a territory); region and cluster follow from it
+  const org = meta.org
+  const [unitId, setUnitId] = useState(user.unitId ? String(user.unitId) : '')
+  const levelName = (lid: number) => org.levels.find((l) => l.id === lid)?.name ?? ''
+  const tLevel = org.levels[org.levels.length - 1]
+  const placeOptions = org.levels.slice().reverse().flatMap((l) => org.units
+    .filter((u) => u.levelId === l.id && (u.active || String(u.id) === unitId))
+    .map((u) => ({ value: String(u.id), label: `${u.path}${u.active ? '' : ' (inactive)'}`, group: l.name })))
+  const chainName = (lid: number | null) => {
+    if (!lid) return ''
+    let u = org.units.find((x) => x.id === Number(unitId))
+    for (let g = 0; u && g < 50; g++) { if (u.levelId === lid) return u.name; u = org.units.find((x) => x.id === u!.parentId) }
+    return ''
+  }
+  const placed = org.units.find((x) => x.id === Number(unitId))
   const { busy, error, onSubmit } = useSubmit(async (data) => {
     if (!data.password) delete data.password
     if (isNew) await createUserFn({ data })
@@ -99,13 +110,18 @@ function UserDialog({ user, clusters, onClose, onSaved }: { user: Partial<U>; cl
           <Field name="email" label="Email" type="email" required defaultValue={user.email} />
           <Field name="role" label="Role" type="select" noBlank defaultValue={user.role ?? 'sales'}
             options={[['sales', 'Sales — sees own projects'], ['manager', 'Manager — sees all projects'], ['admin', 'Admin — manager + masters + team']]} />
-          <Field name="region" label="Region" placeholder="e.g. WEST1" defaultValue={user.region} />
-          <Field name="territory" label="Territory" type="select" placeholder="— none —" value={territory} onChange={setTerritory}
-            options={territories.filter((t) => t.active || t.name === user.territory).map((t) => [t.name, `${t.name}${t.active ? '' : ' (inactive)'}`] as [string, string])}
-            hint="Masters → Territories. It also sets the cluster." />
-          {territory
-            ? <div className="field"><label>Cluster</label><div className="readonly-value">{territoryCluster || '–'}</div><input type="hidden" name="cluster" value={territoryCluster} /></div>
-            : <Field name="cluster" label="Cluster" placeholder="e.g. MUMBAI" list="clusters" defaultValue={user.cluster} />}
+          <div className="field wide">
+            <label htmlFor="place">Place in the sales structure</label>
+            <SearchSelect id="place" name="unitId" value={unitId} onChange={setUnitId} options={placeOptions} placeholder="— not placed —" />
+            <div className="hint">{placed && placed.levelId !== tLevel?.id ? `Placed on a ${levelName(placed.levelId).toLowerCase()} (no territory) — fine for managers.` : `Salespeople: their ${tLevel?.name.toLowerCase() ?? 'territory'}. Masters → Sales structure.`}</div>
+          </div>
+          {unitId ? <>
+            <div className="field"><label>Region</label><div className="readonly-value">{chainName(org.regionLevelId) || '–'}</div></div>
+            <div className="field"><label>Cluster</label><div className="readonly-value">{chainName(org.clusterLevelId) || '–'}</div></div>
+          </> : <>
+            <Field name="region" label="Region" placeholder="e.g. West 1" defaultValue={user.region} />
+            <Field name="cluster" label="Cluster" placeholder="e.g. Mumbai" list="clusters" defaultValue={user.cluster} />
+          </>}
           <StateCityFields state={user.state} city={user.city} />
           <p className="hint wide" style={{ margin: 0 }}>State and city: the default for this person’s new projects and directory entries.</p>
           <Field name="password" label={isNew ? 'Temporary password' : 'Reset password'} type="password" required={isNew} autoComplete="new-password"

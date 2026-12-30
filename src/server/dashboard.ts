@@ -9,13 +9,14 @@ import { isManager } from './access.ts'
 import { listMasters } from './masters.ts'
 import { listProjects, type ProjectFilters } from './projects.ts'
 import { listProjections } from './oih.ts'
+import { listOrg, nameAt, territoryLevel } from './org.ts'
 import { getSettings } from './services.ts'
 import { addMonths } from '../lib/oih.ts'
 import { lineValueL, type Stage } from '../lib/masters.ts'
 
 type Cell = { n: number; v: number }
 const zero = (): Cell => ({ n: 0, v: 0 })
-export interface DashboardRow { cluster: string; territory: string; people: string; cells: Cell[] }
+export interface DashboardRow { cluster: string; territory: string; people: string; cells: Cell[]; subtotal?: boolean }
 export interface DashboardTable { title: string; groups: string[]; rows: DashboardRow[]; total: Cell[] }
 
 export async function buildDashboard(db: DB, user: PublicUser, f: ProjectFilters = {}, today = new Date()): Promise<DashboardTable[]> {
@@ -28,23 +29,40 @@ export async function buildDashboard(db: DB, user: PublicUser, f: ProjectFilters
   const thisMonth = today.toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' }).slice(0, 7) // India time
   const year = thisMonth.slice(0, 4)
 
-  // ---------- rows: territories (by cluster), then anyone owning projects without a territory ----------
-  const people = await db.select({ id: users.id, name: users.name, cluster: users.cluster, territory: users.territory, active: users.active, role: users.role }).from(users)
-  const territories = masters.filter((x) => x.kind === 'territory' && x.active).sort((a, b) =>
-    (m.get(a.parentId ?? 0)?.sortOrder ?? 0) - (m.get(b.parentId ?? 0)?.sortOrder ?? 0) || a.sortOrder - b.sortOrder)
+  // ---------- rows: the territories of the sales structure, in tree order, with subtotals at the chosen levels;
+  // then anyone owning projects who isn't on a territory ----------
+  const org = await listOrg(db)
+  const tLevel = territoryLevel(org)
+  const people = await db.select({ id: users.id, name: users.name, cluster: users.cluster, unitId: users.unitId, active: users.active }).from(users)
   const rowOf = new Map<number, number>() // user id → row index
   const rows: { cluster: string; territory: string; people: string }[] = []
-  for (const t of territories) {
-    const who = people.filter((u) => u.active && u.territory.toLowerCase() === t.name.toLowerCase())
-    for (const u of who) rowOf.set(u.id, rows.length)
-    rows.push({ cluster: m.get(t.parentId ?? 0)?.name ?? '', territory: t.name, people: who.map((u) => u.name).join(', ') || 'Vacant' })
+  type Layout = { row: number } | { label: string; members: number[] }
+  const layout: Layout[] = []
+  const walk = (unitId: number | null): number[] => {
+    const out: number[] = []
+    for (const u of org.units.filter((x) => (x.parentId ?? null) === unitId && x.active).sort((a, b) => a.sortOrder - b.sortOrder || a.name.localeCompare(b.name))) {
+      if (u.levelId === tLevel?.id) {
+        const who = people.filter((p) => p.active && p.unitId === u.id)
+        for (const p of who) rowOf.set(p.id, rows.length)
+        layout.push({ row: rows.length })
+        out.push(rows.length)
+        rows.push({ cluster: nameAt(org, u.id, org.clusterLevelId), territory: u.name, people: who.map((p) => p.name).join(', ') || 'Vacant' })
+        continue
+      }
+      const mine = walk(u.id)
+      if (mine.length && org.subtotalLevelIds.includes(u.levelId)) layout.push({ label: `${u.name} total`, members: mine })
+      out.push(...mine)
+    }
+    return out
   }
+  walk(null)
 
   const projects = await listProjects(db, user, { ...f, dropped: f.dropped || 'all' })
   const ownerRow = (ownerId: number) => {
     if (!rowOf.has(ownerId)) {
       const u = people.find((x) => x.id === ownerId)
       rowOf.set(ownerId, rows.length)
+      layout.push({ row: rows.length })
       rows.push({ cluster: u?.cluster ?? '', territory: '(no territory)', people: u?.name ?? '' })
     }
     return rowOf.get(ownerId)!
@@ -151,13 +169,17 @@ export async function buildDashboard(db: DB, user: PublicUser, f: ProjectFilters
     if (col >= 0) loss.add(row, fx + col, valueOf(o.id), entries(segs))
   }
 
-  // A salesperson sees only their own row(s)
+  // A salesperson sees only their own row (no subtotals)
   const mine = isManager(user) ? null : new Set([rowOf.get(user.id)].filter((x): x is number => x != null))
+  const sum = (cells: Cell[][], groups: string[]) => groups.map((_, c) => cells.reduce((s, r) => ({ n: s.n + r[c].n, v: s.v + r[c].v }), zero()))
   return [funnel, book, loss].map((t) => {
-    const keep = rows.map((r, i) => ({ ...r, cells: t.cells[i] })).filter((_, i) => !mine || mine.has(i))
-    return {
-      title: t.title, groups: t.groups, rows: keep,
-      total: t.groups.map((_, c) => keep.reduce((s, r) => ({ n: s.n + r.cells[c].n, v: s.v + r.cells[c].v }), zero())),
+    const out: DashboardRow[] = []
+    for (const l of layout) {
+      if ('row' in l) { if (!mine || mine.has(l.row)) out.push({ ...rows[l.row], cells: t.cells[l.row] }); continue }
+      if (mine) continue
+      out.push({ cluster: '', territory: '', people: l.label, cells: sum(l.members.map((i) => t.cells[i]), t.groups), subtotal: true })
     }
+    const counted = layout.filter((l): l is { row: number } => 'row' in l && (!mine || mine.has(l.row))).map((l) => t.cells[l.row])
+    return { title: t.title, groups: t.groups, rows: out, total: sum(counted, t.groups) }
   })
 }

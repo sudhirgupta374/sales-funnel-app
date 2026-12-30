@@ -119,6 +119,13 @@ export const splitOpportunityFn = createServerFn(POST).validator(s.splitOpportun
   .handler(({ data }) => authed((db, u) => svc.splitOpportunity(db, u, data.id, data)))
 export const copyOpportunityFn = createServerFn(POST).validator(s.copyOpportunity)
   .handler(({ data }) => authed((db, u) => svc.copyOpportunity(db, u, data.id, data)))
+// ---------- sales structure (admins) ----------
+export const saveOrgLevelFn = createServerFn(POST).validator(s.orgLevelInput).handler(({ data }) => authed((db, u) => svc.saveOrgLevel(db, u, data.id, data).then(() => true)))
+export const moveOrgLevelFn = createServerFn(POST).validator(s.orgLevelMove).handler(({ data }) => authed((db, u) => svc.moveOrgLevel(db, u, data.id, data.dir).then(() => true)))
+export const deleteOrgLevelFn = createServerFn(POST).validator(s.byId).handler(({ data }) => authed((db, u) => svc.deleteOrgLevel(db, u, data.id).then(() => true)))
+export const saveOrgUnitFn = createServerFn(POST).validator(s.orgUnitInput).handler(({ data }) => authed((db, u) => svc.saveOrgUnit(db, u, data.id, data).then(() => true)))
+export const setOrgUnitActiveFn = createServerFn(POST).validator(s.orgUnitActive).handler(({ data }) => authed((db, u) => svc.setOrgUnitActive(db, u, data.id, data.active).then(() => true)))
+export const saveOrgSettingsFn = createServerFn(POST).validator(s.orgSettingsInput).handler(({ data }) => authed((db, u) => svc.saveOrgSettings(db, u, data).then(() => true)))
 export const listClosedFn = createServerFn(GET).validator(s.closedFilters)
   .handler(({ data }) => authed((db, u) => svc.listClosedOpportunities(db, u, data.stage, data)))
 

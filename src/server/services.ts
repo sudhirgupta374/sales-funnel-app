@@ -7,6 +7,7 @@ import { masterItems, sessions, settings, users, type PublicUser } from './schem
 import { ForbiddenError, NotFoundError, ValidationError } from './errors.ts'
 import { hashPassword, newToken, passwordProblem, SESSION_DAYS, tokenHash, verifyPassword } from './auth.ts'
 import { seedReference } from './seed.ts'
+import { listOrg, pathLabel, placeOf, syncUsers } from './org.ts'
 import { listMasters, listProducts, listWeights } from './masters.ts'
 import { getUser, publicUser, requireRole } from './access.ts'
 import { MUST_WIN_LIMIT, ROLES, type Role } from '../lib/masters.ts'
@@ -18,6 +19,7 @@ export * from './masters.ts'
 export * from './projects.ts'
 export * from './spa.ts'
 export * from './oih.ts'
+export { deleteOrgLevel, moveOrgLevel, saveOrgLevel, saveOrgSettings, saveOrgUnit, setOrgUnitActive, listOrg } from './org.ts'
 
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
 
@@ -34,12 +36,14 @@ export async function getMeta(db: DB, user: PublicUser) {
   const [masters, productRows, userRows, s, weights] = await Promise.all([
     listMasters(db),
     listProducts(db),
-    db.select({ id: users.id, name: users.name, role: users.role, region: users.region, cluster: users.cluster, territory: users.territory, state: users.state, city: users.city, active: users.active })
+    db.select({ id: users.id, name: users.name, role: users.role, region: users.region, cluster: users.cluster, territory: users.territory, unitId: users.unitId, state: users.state, city: users.city, active: users.active })
       .from(users).orderBy(asc(users.name)),
     getSettings(db),
     listWeights(db),
   ])
-  return { masters, products: productRows, users: userRows, settings: s, weights, mustWinLimit: MUST_WIN_LIMIT, user }
+  const o = await listOrg(db)
+  const org = { ...o, units: o.units.map((u) => ({ ...u, path: pathLabel(o, u.id) })) }
+  return { masters, products: productRows, users: userRows, settings: s, weights, org, mustWinLimit: MUST_WIN_LIMIT, user }
 }
 export type Meta = Awaited<ReturnType<typeof getMeta>>
 
@@ -103,16 +107,6 @@ async function emailTaken(db: DB, email: string, exceptId = 0) {
   return !!row
 }
 
-/** A user's territory must be one in Masters → Territories (or empty); it also sets the user's cluster. */
-async function territoryOf(db: DB, raw: unknown) {
-  const name = String(raw ?? '').trim()
-  if (!name) return { territory: '' }
-  const [t] = await db.select().from(masterItems).where(and(eq(masterItems.kind, 'territory'), sql`lower(${masterItems.name}) = ${name.toLowerCase()}`))
-  if (!t) throw new ValidationError('Choose a territory from Masters → Territories')
-  const [c] = t.parentId ? await db.select({ name: masterItems.name }).from(masterItems).where(eq(masterItems.id, t.parentId)) : []
-  return { territory: t.name, ...(c ? { cluster: c.name } : {}) }
-}
-
 async function insertUser(db: DB, input: Record<string, unknown>) {
   const name = String(input.name ?? '').trim()
   const email = String(input.email ?? '').trim().toLowerCase()
@@ -125,10 +119,11 @@ async function insertUser(db: DB, input: Record<string, unknown>) {
   if (await emailTaken(db, email)) throw new ValidationError('That email is already in use')
   const [u] = await db.insert(users).values({
     name, email, role, passwordHash: await hashPassword(String(input.password)),
-    region: String(input.region ?? '').trim(), cluster: String(input.cluster ?? '').trim(), ...(await territoryOf(db, input.territory)),
+    region: String(input.region ?? '').trim(), cluster: String(input.cluster ?? '').trim(), territory: '', ...((await placeOf(db, input.unitId)) ?? {}),
     state: String(input.state ?? '').trim().slice(0, 80), city: String(input.city ?? '').trim().slice(0, 80),
   }).returning(publicUser)
-  return u
+  await syncUsers(db)
+  return (await getUser(db, u.id)) as typeof u
 }
 
 export async function listUsers(db: DB, user: PublicUser) {
@@ -155,7 +150,8 @@ export async function updateUser(db: DB, user: PublicUser, id: number, input: Re
     next.role = input.role as Role
   }
   if ('active' in input) next.active = !!input.active
-  if ('territory' in input) Object.assign(next, await territoryOf(db, input.territory))
+  const place = await placeOf(db, input.unitId)
+  if (place) Object.assign(next, place)
   if (!next.name) throw new ValidationError('Name is required')
   if (id === user.id && (next.role !== 'admin' || !next.active)) throw new ValidationError('You cannot remove your own admin access')
   const password = input.password ? String(input.password) : ''
@@ -166,10 +162,11 @@ export async function updateUser(db: DB, user: PublicUser, id: number, input: Re
   await db.transaction(async (tx) => {
     await tx.update(users).set({
       name: next.name, email: next.email, role: next.role, region: next.region, cluster: next.cluster,
-      territory: next.territory, state: next.state, city: next.city, active: next.active, ...(password ? { passwordHash: await hashPassword(password) } : {}),
+      territory: next.unitId ? next.territory : '', unitId: next.unitId ?? null, state: next.state, city: next.city, active: next.active, ...(password ? { passwordHash: await hashPassword(password) } : {}),
     }).where(eq(users.id, id))
     if (password || !next.active) await tx.delete(sessions).where(eq(sessions.userId, id))
   })
+  await syncUsers(db)
   return getUser(db, id)
 }
 

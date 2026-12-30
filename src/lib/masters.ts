@@ -55,14 +55,12 @@ export const MASTER_KINDS = {
   lostReason: { label: 'Win / loss reasons', one: 'win / loss reason', parent: 'lossGroup',
     tag: { label: 'Used for', options: [['both', 'Win and loss'], ['win', 'Win only'], ['loss', 'Loss only']] },
     hint: 'Marking an opportunity Won asks for its main reason from the Win reasons; Lost from the Loss reasons. The loss analysis group is the Dashboard column a loss counts under.' },
-  cluster: { label: 'Clusters', one: 'cluster' },
-  territory: { label: 'Territories', one: 'territory', parent: 'cluster',
-    hint: 'Each salesperson is given a territory in Team & settings; the Dashboard has one row per territory (Vacant when nobody has it).' },
+
 } satisfies Record<string, MasterKindDef>
 export type MasterKind = keyof typeof MASTER_KINDS
 /** How a master's names are capitalised (see textcase.ts); units keep exactly what was typed. */
 export const masterCase = (kind: MasterKind): 'sentence' | 'title' | null =>
-  kind === 'unit' || kind === 'cluster' || kind === 'territory' ? null : kind === 'competitor' || kind === 'state' || kind === 'city' ? 'title' : 'sentence'
+  kind === 'unit' ? null : kind === 'competitor' || kind === 'state' || kind === 'city' ? 'title' : 'sentence'
 /** Lost reason given to the unawarded rest of a partially won opportunity. */
 export const PARTIAL_AWARD = 'Partial award'
 export const parentKind = (def: MasterKindDef) => def.parent as MasterKind | undefined

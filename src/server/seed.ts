@@ -1,12 +1,13 @@
 import '@tanstack/react-start/server-only'
 // Starting values for the masters and the product catalogue. A master kind is only seeded while it is empty,
 // so an admin's renames and additions are never undone by a later migration.
-import { and, eq, isNotNull, isNull, sql } from 'drizzle-orm'
+import { and, eq, inArray, isNotNull, isNull, sql } from 'drizzle-orm'
 import type { DB } from './db.ts'
-import { companies, masterItems, probabilityWeights, productLines, products, projects, settings, users } from './schema.ts'
+import { companies, masterItems, orgLevels, orgUnits, probabilityWeights, productLines, products, projects, settings, users } from './schema.ts'
+import { syncUsers } from './org.ts'
 import { DEFAULT_SPEC_POINTS, DEFAULT_STATUS_BASE, FACTORS, FALLBACK_STATUS_BASE, defaultKey } from '../lib/probability.ts'
 import productCatalogue from './products.json' with { type: 'json' }
-import { masterCase, PARTIAL_AWARD, type MasterKind } from '../lib/masters.ts'
+import { MASTER_KINDS, masterCase, PARTIAL_AWARD, type MasterKind } from '../lib/masters.ts'
 import { tidyName } from '../lib/textcase.ts'
 import { mergeDuplicateCompanies } from './masters.ts'
 import { separateAreaApplicators } from './projects.ts'
@@ -33,6 +34,9 @@ const bothWays = (...n: string[]): Seed[] => n.map((name) => ({ name, tag: 'both
 
 /** Payment terms: advance, then 15 to 120 days in steps of 15. */
 /** The standard territories of the Mumbai cluster (Dashboard rows); admins edit them in Masters → Territories. */
+/** The levels of the sales structure, top first (admins can rename, add and reorder them). */
+export const ORG_LEVELS = ['Country', 'Zone', 'Region', 'Sub-region', 'Cluster', 'Sub-cluster', 'Territory']
+
 export const TERRITORIES = ['CS_Mumbai Govt', 'CS_Navi Mumbai', 'CS_Repair Mumbai', 'CS_Infra Mumbai', 'CS_North Mumbai', 'CS_West Mumbai', 'CS_Central Mumbai']
 
 export const PAYMENT_TERMS = ['Advance', ...Array.from({ length: 8 }, (_, i) => `${(i + 1) * 15} days`)]
@@ -82,7 +86,7 @@ export const SEEDS: [MasterKind, Seed[]][] = [
     'TRI-PARTY WARRANTY', 'INHOUSE AGENCY', 'PA/PBA SELECTION', 'STAKEHOLDER INFLUENCE', 'SALES RINGFENCING', 'OTHERS')],
 ]
 
-const PARENT_KIND: Partial<Record<MasterKind, MasterKind>> = { subSegment: 'businessSegment', productFamily: 'productSegment', city: 'state', territory: 'cluster' }
+const PARENT_KIND: Partial<Record<MasterKind, MasterKind>> = { subSegment: 'businessSegment', productFamily: 'productSegment', city: 'state' }
 
 /** Name → id for one kind, keyed in lower case (names get re-capitalised by tidyReference). */
 async function idsByName(db: DB, kind: MasterKind) {
@@ -98,6 +102,7 @@ async function idsByName(db: DB, kind: MasterKind) {
 export async function tidyReference(db: DB) {
   const rows = await db.select({ id: masterItems.id, kind: masterItems.kind, name: masterItems.name }).from(masterItems)
   for (const r of rows) {
+    if (!(r.kind in MASTER_KINDS)) continue
     const style = masterCase(r.kind as MasterKind)
     if (!style) continue
     const name = tidyName(r.name, style)
@@ -167,8 +172,7 @@ export async function seedReference(db: DB) {
     await db.insert(masterItems).values({ kind: 'lostReason', name: PARTIAL_AWARD, tag: 'loss', sortOrder: max + 1, parentId: others?.id ?? null })
   }
 
-  // Dashboard (Dec 2026), once: each win / loss reason gets a loss-analysis group; clusters and territories become masters
-  // (from the cluster / territory typed on each user, plus the standard Mumbai territories), and users get matched to them.
+  // Dashboard (Dec 2026), once: each win / loss reason gets a loss-analysis group.
   const [dashDone] = await db.select().from(settings).where(eq(settings.key, 'dashboard_v1'))
   if (!dashDone) {
     const groups = await db.select().from(masterItems).where(eq(masterItems.kind, 'lossGroup'))
@@ -178,31 +182,52 @@ export async function seedReference(db: DB) {
       const n = r.name.toLowerCase()
       await db.update(masterItems).set({ parentId: n.includes('price') ? group('on price') : n.includes('spec') ? group('on specs') : group('others') }).where(eq(masterItems.id, r.id))
     }
-    const people = await db.select({ id: users.id, cluster: users.cluster, territory: users.territory }).from(users)
-    const clusters = await db.select().from(masterItems).where(eq(masterItems.kind, 'cluster'))
-    const clusterId = async (name: string) => {
-      const found = clusters.find((c) => c.name.toLowerCase() === name.toLowerCase())
-      if (found) return found.id
-      const [c] = await db.insert(masterItems).values({ kind: 'cluster', name, sortOrder: clusters.length + 1 }).returning()
-      clusters.push(c)
-      return c.id
-    }
-    const mumbai = await clusterId(people.find((u) => u.cluster.trim().toLowerCase() === 'mumbai')?.cluster.trim() || 'MUMBAI')
-    for (const c of new Set(people.map((u) => u.cluster.trim()).filter(Boolean))) await clusterId(c)
-    const terrs = await db.select().from(masterItems).where(eq(masterItems.kind, 'territory'))
-    const addTerritory = async (name: string, parentId: number) => {
-      if (terrs.some((t) => t.name.toLowerCase() === name.toLowerCase())) return
-      const [t] = await db.insert(masterItems).values({ kind: 'territory', name, parentId, sortOrder: terrs.length + 1 }).returning()
-      terrs.push(t)
-    }
-    for (const t of TERRITORIES) await addTerritory(t, mumbai)
-    for (const u of people.filter((x) => x.territory.trim())) await addTerritory(u.territory.trim(), u.cluster.trim() ? await clusterId(u.cluster.trim()) : mumbai)
-    for (const u of people.filter((x) => x.territory.trim())) { // same spelling as the master
-      const t = terrs.find((x) => x.name.toLowerCase() === u.territory.trim().toLowerCase())!
-      const c = clusters.find((x) => x.id === t.parentId)
-      await db.update(users).set({ territory: t.name, ...(c ? { cluster: c.name } : {}) }).where(eq(users.id, u.id))
-    }
     await db.insert(settings).values({ key: 'dashboard_v1', value: '1' }).onConflictDoNothing()
+  }
+
+  // Sales structure (Dec 2026), once: the seven levels and the starting tree. Territories come from the earlier
+  // Territories master (or the standard Mumbai list), all under Mumbai 1; people are placed on their territory by name.
+  const [orgDone] = await db.select().from(settings).where(eq(settings.key, 'org_v1'))
+  if (!orgDone) {
+    const levels: Record<string, number> = {}
+    for (const [i, name] of ORG_LEVELS.entries()) {
+      const [l] = await db.insert(orgLevels).values({ name, sortOrder: i + 1 }).returning()
+      levels[name] = l.id
+    }
+    let order = 0
+    const add = async (name: string, level: string, parentId: number | null) =>
+      (await db.insert(orgUnits).values({ name, levelId: levels[level], parentId, sortOrder: ++order }).returning())[0].id
+    const india = await add('India', 'Country', null)
+    const i1 = await add('India-1', 'Zone', india)
+    const i2 = await add('India-2', 'Zone', india)
+    await add('North', 'Region', i1)
+    const west = await add('West', 'Region', i1)
+    for (const r of ['South', 'East', 'Central']) await add(r, 'Region', i2)
+    const w1 = await add('West 1', 'Sub-region', west)
+    await add('West 2', 'Sub-region', west)
+    const mumbai = await add('Mumbai', 'Cluster', w1)
+    const m1 = await add('Mumbai 1', 'Sub-cluster', mumbai)
+    await add('Mumbai 2', 'Sub-cluster', mumbai)
+    const old = await db.select({ name: masterItems.name }).from(masterItems).where(eq(masterItems.kind, 'territory')).orderBy(masterItems.sortOrder)
+    const canonical = (n: string) => TERRITORIES.find((t) => t.toLowerCase() === n.toLowerCase()) ?? n
+    const names = [...new Set([...old.map((t) => canonical(t.name)), ...TERRITORIES])]
+    const people = await db.select({ id: users.id, territory: users.territory }).from(users)
+    for (const t of new Set([...names, ...people.map((u) => u.territory.trim()).filter(Boolean)])) {
+      if (names.indexOf(t) < 0 && !names.some((n) => n.toLowerCase() === t.toLowerCase())) names.push(t)
+    }
+    const tIds = new Map<string, number>()
+    for (const t of names) if (![...tIds.keys()].some((k) => k.toLowerCase() === t.toLowerCase())) tIds.set(t, await add(t, 'Territory', m1))
+    for (const u of people.filter((x) => x.territory.trim())) {
+      const id = [...tIds.entries()].find(([k]) => k.toLowerCase() === u.territory.trim().toLowerCase())?.[1]
+      if (id) await db.update(users).set({ unitId: id }).where(eq(users.id, u.id))
+    }
+    // People without a territory but with a cluster / region typed: placed on that cluster (e.g. a manager on Mumbai)
+    await db.update(users).set({ unitId: mumbai }).where(and(isNull(users.unitId), sql`lower(replace(${users.cluster}, ' ', '')) = 'mumbai'`))
+    for (const [k, v] of [['org_region_level', levels['Sub-region']], ['org_cluster_level', levels['Cluster']], ['org_subtotal_levels', `${levels['Cluster']},${levels['Region']}`]] as const)
+      await db.insert(settings).values({ key: k, value: String(v) }).onConflictDoNothing()
+    await db.delete(masterItems).where(inArray(masterItems.kind, ['territory', 'cluster'])) // replaced by the structure
+    await syncUsers(db)
+    await db.insert(settings).values({ key: 'org_v1', value: '1' }).onConflictDoNothing()
   }
 
   // Win-probability weightage: starting values for anything that has none yet (admin changes are kept).

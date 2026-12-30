@@ -1148,7 +1148,7 @@ export async function exportLogs(db: DB, user: PublicUser, f: ProjectFilters = {
   const architect = roleId('Architect'), pmc = roleId('Project management consultant')
   const consultant = (projectId: number, role: number | undefined) =>
     role ? company(pcs.find((c) => c.projectId === projectId && c.roleId === role)?.companyId)?.name ?? '' : ''
-  const fmtDay = (d: Date | string) => new Date(d).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })
+  const fmtDay = (d: Date | string) => new Date(d).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric', timeZone: 'Asia/Kolkata' })
 
   // The project / opportunity columns shared by all three sheets (REGION … PBA / DISTRIBUTOR NAME)
   const baseCells = (p: (typeof list)[number], o: (typeof opps)[number], pa: string): Cell[] => {

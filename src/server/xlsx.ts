@@ -103,7 +103,7 @@ function addDashboard(wb: ExcelJS.Workbook, tables: DashboardTable[]) {
       }
       r++
     }
-    for (const row of t.rows) write([row.cluster, row.territory, row.people], row.cells)
+    for (const row of t.rows) write([row.cluster, row.territory, row.people], row.cells, !!row.subtotal)
     write(['', '', 'TOTAL'], t.total, true)
     // borders around the table
     const top = r - t.rows.length - 3

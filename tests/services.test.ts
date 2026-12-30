@@ -883,10 +883,30 @@ describe('order in hand', () => {
 describe('dashboard', () => {
   test('one row per territory (Vacant when nobody has it); funnel, order book and loss analysis add up; a salesperson sees only their row', async () => {
     const { buildDashboard } = await import('../src/server/dashboard.ts')
-    // territories come from the master; giving one to a user also sets the cluster
-    await expect(svc.updateUser(db, admin, sales.id, { territory: 'Nowhere' })).rejects.toThrow(/Masters → Territories/)
-    const u = await svc.updateUser(db, admin, sales.id, { territory: 'cs_navi mumbai' })
-    expect([u.territory, u.cluster]).toEqual(['CS_Navi Mumbai', 'MUMBAI'])
+    // the sales structure: seven levels and the starting tree; placing a person sets their territory, cluster and region
+    const org = await svc.listOrg(db)
+    expect(org.levels.map((l) => l.name)).toEqual(['Country', 'Zone', 'Region', 'Sub-region', 'Cluster', 'Sub-cluster', 'Territory'])
+    const unit = (n: string) => org.units.find((u) => u.name === n)!
+    expect(unit('West 1').parentId).toBe(unit('West').id)
+    expect(unit('Mumbai 2').parentId).toBe(unit('Mumbai').id)
+    expect(unit('CS_Navi Mumbai').parentId).toBe(unit('Mumbai 1').id)
+    await expect(svc.updateUser(db, admin, sales.id, { unitId: 999999 })).rejects.toThrow(/Sales structure/)
+    const u = await svc.updateUser(db, admin, sales.id, { unitId: unit('CS_Navi Mumbai').id })
+    expect([u.territory, u.cluster, u.region]).toEqual(['CS_Navi Mumbai', 'Mumbai', 'West 1'])
+    // admins shape it: move a territory to Mumbai 2, rename the cluster — people follow
+    await expect(svc.saveOrgUnit(db, sales, null, { name: 'X', levelId: org.levels[6].id, parentId: unit('Mumbai 1').id })).rejects.toThrow(/Not allowed/)
+    await expect(svc.saveOrgUnit(db, admin, unit('Mumbai').id, { name: 'Mumbai', levelId: unit('Mumbai').levelId, parentId: unit('CS_Navi Mumbai').id })).rejects.toThrow(/higher level|under itself/)
+    await svc.saveOrgUnit(db, admin, unit('CS_Navi Mumbai').id, { name: 'CS_Navi Mumbai', levelId: unit('CS_Navi Mumbai').levelId, parentId: unit('Mumbai 2').id })
+    await svc.saveOrgUnit(db, admin, unit('Mumbai').id, { name: 'Greater Mumbai', levelId: unit('Mumbai').levelId, parentId: unit('West 1').id })
+    expect((await svc.listUsers(db, admin)).find((x) => x.id === sales.id)?.cluster).toBe('Greater Mumbai')
+    await svc.saveOrgUnit(db, admin, unit('Mumbai').id, { name: 'Mumbai', levelId: unit('Mumbai').levelId, parentId: unit('West 1').id })
+    // a level can't move past one its entries sit under; an empty new level can be added and removed
+    await expect(svc.moveOrgLevel(db, admin, org.levels[6].id, -1)).rejects.toThrow(/can’t move past/)
+    await svc.saveOrgLevel(db, admin, null, { name: 'Area', position: 6 })
+    const withArea = await svc.listOrg(db)
+    expect(withArea.levels.map((l) => l.name)).toEqual(['Country', 'Zone', 'Region', 'Sub-region', 'Cluster', 'Sub-cluster', 'Area', 'Territory'])
+    await svc.deleteOrgLevel(db, admin, withArea.levels[6].id)
+    await expect(svc.setOrgUnitActive(db, admin, unit('CS_Navi Mumbai').id, false)).rejects.toThrow(/placed/)
     const meta = await svc.getMeta(db, sales)
     const A = meta.products.find((p) => p.name === 'AquaArm 2C-P:-25Kgs')!.id
     const lossGroups = meta.masters.filter((x) => x.kind === 'lossGroup').map((x) => x.name)
@@ -914,14 +934,16 @@ describe('dashboard', () => {
     const navi = (t: typeof funnel) => t.rows.find((r) => r.territory === 'CS_Navi Mumbai')!
     expect(navi(funnel).people).toBe('Satilal')
     expect(funnel.rows.find((r) => r.territory === 'CS_West Mumbai')?.people).toBe('Vacant')
-    expect(funnel.rows.some((r) => r.territory === '(no territory)' && r.people === 'Vinayak') || true).toBe(true)
+    // subtotals at the chosen levels (Cluster and Region by default); the grand total counts territory rows once
+    expect(funnel.rows.filter((r) => r.subtotal).map((r) => r.people)).toEqual(['Mumbai total', 'West total'])
+    expect(funnel.rows.find((r) => r.people === 'Mumbai total')!.cells[0].n).toBe(funnel.rows.filter((r) => r.cluster === 'Mumbai' && !r.subtotal).reduce((s, r) => s + r.cells[0].n, 0))
     // the lost one counts under YTD loss, Buildings and On price
     const col = (t: typeof funnel, g: string) => t.groups.indexOf(g)
     expect(navi(loss).cells[col(loss, 'YTD LOSS')].n).toBeGreaterThanOrEqual(1)
     expect(navi(loss).cells[col(loss, 'ON PRICE')].v).toBeGreaterThanOrEqual(2)
     expect(navi(loss).cells[col(loss, 'BUILDINGS')].v).toBeGreaterThanOrEqual(2)
     // totals are the sum of the rows
-    for (const t of [funnel, book, loss]) t.groups.forEach((_, c) => expect(t.total[c].v).toBeCloseTo(t.rows.reduce((s, r) => s + r.cells[c].v, 0)))
+    for (const t of [funnel, book, loss]) t.groups.forEach((_, c) => expect(t.total[c].v).toBeCloseTo(t.rows.filter((r) => !r.subtotal).reduce((s, r) => s + r.cells[c].v, 0)))
     // an opportunity counts once per product segment, so product segments, business segments and the total all add up
     const sumOf = (t: typeof funnel, gs: string[], k: 'n' | 'v') => gs.map((g) => col(t, g)).filter((c) => c >= 0).reduce((s, c) => s + t.total[c][k], 0)
     for (const t of [funnel, book, loss]) {

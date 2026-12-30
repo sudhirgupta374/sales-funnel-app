@@ -457,3 +457,18 @@ table.projections input[type='number'] { width: 96px; }
 .seg button + button { border-left: 1px solid var(--border); }
 .seg button.on { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
 table.projections .pexec { width: 150px; white-space: nowrap; }
+
+/* Masters → Sales structure */
+.org-levels { margin-bottom: 12px; }
+.org-level-list { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; margin: 8px 0 4px; }
+.org-level { display: inline-flex; align-items: center; gap: 4px; }
+.org-report { margin-bottom: 12px; }
+.org-tree { padding: 4px 0; }
+.org-row { display: flex; align-items: center; gap: 8px; padding: 5px 12px; border-bottom: 1px solid var(--border); font-size: 14px; }
+.org-row:last-child { border-bottom: 0; }
+.org-row.inactive .org-name { color: var(--muted); text-decoration: line-through; }
+.org-name { font-weight: 600; }
+.org-people { font-size: 12px; max-width: 360px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.org-row .spacer { flex: 1; }
+.org-report .filters .field:has(.chips) { width: auto; }
+.org-report .chips { display: flex; flex-wrap: wrap; gap: 4px 14px; align-items: center; min-height: 36px; }

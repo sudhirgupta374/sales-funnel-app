@@ -12,8 +12,9 @@ export const fmtMonth = (k: string | null | undefined) => {
   const [y, m] = k.split('-')
   return `${MONTHS[Number(m) - 1]} ${y}`
 }
+/** Date and time, always in India time (the server runs in UTC: the same text on the server and in the browser). */
 export const fmtDate = (d: Date | string | null | undefined) =>
-  d ? new Date(d).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' }) : ''
+  d ? new Date(d).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Kolkata' }) : ''
 export const thisMonth = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}` }
 export const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`
 

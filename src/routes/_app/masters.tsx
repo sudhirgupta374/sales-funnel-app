@@ -6,6 +6,7 @@ import { addProductFn, listAuditFn, saveWeightsFn, reviewProductFn, saveMasterFn
 import { SimilarWarning, useSimilar } from '../../components/Companies.tsx'
 import { CompetitorDialog } from '../../components/OpportunityForm.tsx'
 import { DataTable } from '../../components/DataTable.tsx'
+import { OrgEditor } from '../../components/OrgEditor.tsx'
 import { FACTORS, FALLBACK_STATUS_BASE } from '../../lib/probability.ts'
 import { MASTER_KIND_KEYS, MASTER_KINDS, parentKind, type MasterKind, type MasterKindDef } from '../../lib/masters.ts'
 import { mastersSearch } from '../../lib/schemas.ts'
@@ -21,7 +22,7 @@ export const Route = createFileRoute('/_app/masters')({
   component: Masters,
 })
 
-type Tab = MasterKind | 'products' | 'history' | 'probability'
+type Tab = MasterKind | 'products' | 'history' | 'probability' | 'structure'
 const cap = (s: string) => s[0].toUpperCase() + s.slice(1)
 
 function Masters() {
@@ -31,7 +32,7 @@ function Masters() {
   const navigate = useNavigate({ from: Route.fullPath })
   const pending = meta.products.filter((p) => !p.approved).length
   const tabs: [Tab, string][] = admin
-    ? [...MASTER_KIND_KEYS.map((k) => [k, MASTER_KINDS[k].label] as [Tab, string]), ['probability', 'Win probability'], ['products', `Products${pending ? ` (${pending} to approve)` : ''}`], ['history', 'Change history']]
+    ? [['structure', 'Sales structure'], ...MASTER_KIND_KEYS.map((k) => [k, MASTER_KINDS[k].label] as [Tab, string]), ['probability', 'Win probability'], ['products', `Products${pending ? ` (${pending} to approve)` : ''}`], ['history', 'Change history']]
     : [['products', 'Products'], ['competitor', 'Competitors']]
   const tab = (tabs.some(([k]) => k === raw) ? raw : tabs[0][0]) as Tab
   return (
@@ -44,7 +45,7 @@ function Masters() {
           ))}
         </nav>
         <div className="master-body">
-          {tab === 'products' ? <Products /> : tab === 'history' ? <History /> : tab === 'probability' ? <WeightsEditor /> : <MasterList kind={tab} />}
+          {tab === 'structure' ? <OrgEditor /> : tab === 'products' ? <Products /> : tab === 'history' ? <History /> : tab === 'probability' ? <WeightsEditor /> : <MasterList kind={tab} />}
         </div>
       </div>
     </div>

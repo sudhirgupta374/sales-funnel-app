@@ -17,6 +17,8 @@ export const users = pgTable('users', {
   region: str('region'),
   cluster: str('cluster'),
   territory: str('territory'),
+  // Where the person sits in the sales structure (usually a territory); region, cluster and territory above follow from it
+  unitId: integer('unit_id'),
   state: str('state'), // default state / city for the user's new projects and directory entries
   city: str('city'),
   active: boolean('active').notNull().default(true),
@@ -28,6 +30,23 @@ export const sessions = pgTable('sessions', {
   userId: integer('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
   expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
 }, (t) => [index('sessions_user').on(t.userId)])
+
+// ---------- sales structure (Country › Zone › Region › … › Territory), shaped by admins ----------
+/** The levels, top first; the last one is the territory, the level salespeople are given. */
+export const orgLevels = pgTable('org_levels', {
+  id: serial('id').primaryKey(),
+  name: text('name').notNull(),
+  sortOrder: integer('sort_order').notNull().default(0),
+})
+/** The entries of the structure; each sits under one entry of a higher level (none at the top). */
+export const orgUnits = pgTable('org_units', {
+  id: serial('id').primaryKey(),
+  levelId: integer('level_id').notNull().references(() => orgLevels.id),
+  parentId: integer('parent_id'),
+  name: text('name').notNull(),
+  active: boolean('active').notNull().default(true),
+  sortOrder: integer('sort_order').notNull().default(0),
+}, (t) => [index('org_units_parent').on(t.parentId)])
 
 export const settings = pgTable('settings', {
   key: text('key').primaryKey(),
@@ -302,4 +321,4 @@ export type Contact = typeof contacts.$inferSelect
 export type Product = typeof products.$inferSelect
 export type Project = typeof projects.$inferSelect
 export type Opportunity = typeof opportunities.$inferSelect
-export type PublicUser = Pick<User, 'id' | 'name' | 'email' | 'role' | 'region' | 'cluster' | 'territory' | 'state' | 'city' | 'active'>
+export type PublicUser = Pick<User, 'id' | 'name' | 'email' | 'role' | 'region' | 'cluster' | 'territory' | 'unitId' | 'state' | 'city' | 'active'>

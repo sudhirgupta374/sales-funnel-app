@@ -8,7 +8,7 @@ import type { Role } from '../lib/masters.ts'
 
 export const publicUser = {
   id: users.id, name: users.name, email: users.email, role: users.role, region: users.region,
-  cluster: users.cluster, territory: users.territory, state: users.state, city: users.city, active: users.active,
+  cluster: users.cluster, territory: users.territory, unitId: users.unitId, state: users.state, city: users.city, active: users.active,
 }
 
 export const isManager = (u: PublicUser) => u.role === 'manager' || u.role === 'admin'
