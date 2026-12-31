@@ -31,12 +31,12 @@ export const Route = createFileRoute('/api/export/$what')({
           const q = Object.fromEntries(new URL(request.url).searchParams)
           const { t: _t, dropped, ...rest } = projectsSearch.parse(q)
           const filters = { ...rest, dropped: dropped ? true : undefined }
-          const file = await openLogForRequest(filters)
-          if (file == null) return new Response('Please sign in first', { status: 401 })
-          return new Response(new Uint8Array(file), {
+          const log = await openLogForRequest(filters)
+          if (log == null) return new Response('Please sign in first', { status: 401 })
+          return new Response(new Uint8Array(log.file), {
             headers: {
               'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-              'Content-Disposition': `attachment; filename="sales-log-${new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' })}.xlsx"`,
+              'Content-Disposition': `attachment; filename="${log.name.replace(/[^\x20-\x7e]/g, '_')}"; filename*=UTF-8''${encodeURIComponent(log.name)}`,
               'Cache-Control': 'no-store',
             },
           })

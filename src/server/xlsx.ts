@@ -1,7 +1,10 @@
 import '@tanstack/react-start/server-only'
 // Excel files for downloads (exceljs). The open-opportunity log uses the old spreadsheet's columns.
 import ExcelJS from 'exceljs'
+import { eq } from 'drizzle-orm'
 import { getDb } from './db.ts'
+import { users } from './schema.ts'
+import { isManager } from './access.ts'
 import { optionalUser } from './session.ts'
 import { exportLogs, getSpa, spaXlsx, type ProjectFilters } from './services.ts'
 import { buildDashboard, type DashboardTable } from './dashboard.ts'
@@ -134,7 +137,15 @@ export async function openLogForRequest(filters: ProjectFilters) {
   const db = getDb()
   const { open, wonLost, oih } = await exportLogs(db, user, filters)
   const dashboard = await buildDashboard(db, user, filters)
-  return logXlsx([{ title: 'Open opportunities', ...open }, { title: 'Won & lost', ...wonLost }, { title: 'OIH', ...oih }], dashboard)
+  const file = await logXlsx([{ title: 'Open opportunities', ...open }, { title: 'Won & lost', ...wonLost }, { title: 'OIH', ...oih }], dashboard)
+  // "<Owner> Sales Log DDMMYY": the owner picked in the filters, a salesperson's own name, else the whole team
+  let owner = 'Team'
+  if (filters.owner) {
+    const [u] = await db.select({ name: users.name }).from(users).where(eq(users.id, Number(filters.owner)))
+    owner = u?.name ?? owner
+  } else if (!isManager(user)) owner = user.name
+  const day = new Date().toLocaleDateString('en-GB', { day: '2-digit', month: '2-digit', year: '2-digit', timeZone: 'Asia/Kolkata' }).replace(/\//g, '')
+  return { file, name: `${owner.replace(/[\\/:*?"<>|]/g, ' ').replace(/\s+/g, ' ').trim()} Sales Log ${day}.xlsx` }
 }
 
 /** One SPA revision as Excel, for the signed-in user (null: not signed in; undefined: not found / not theirs). */
