@@ -176,7 +176,7 @@ function Projections() {
         summary={q || active ? `${orders.length} of ${data.orders.length} orders` : `${data.orders.length} orders`}>
         <FiltersButton open={showFilters} onToggle={() => setShowFilters((v) => !v)} count={active} />
         {active ? <Link to="/projections" search={{}}>Clear filters</Link> : null}
-        <span className="seg" role="group" aria-label="View">
+        <span className="seg desk-only" role="group" aria-label="View">
           <Link to="/projections" search={(s) => ({ ...s, view: undefined })} className={full ? '' : 'on'}>Entry</Link>
           <Link to="/projections" search={(s) => ({ ...s, view: 'full' as const })} className={full ? 'on' : ''} title="Next month, next 3 months, this year and spill over (read-only)">Full view</Link>
         </span>
@@ -244,7 +244,7 @@ function Projections() {
                         {err ? <div className="danger-text perr">{err}</div> : null}</td>
                       <td className="pexec" />
                       <td className="num pcell" data-label="Balance">{amount(l.balancePacks, l)}</td>
-                      <td className={`num pcell ${edit ? 'in' : ''}`} data-label={`Next month · ${fmtMonth(data.cycle)}`}>
+                      <td className={`num pcell ${edit ? 'in' : ''}`} data-label="Next month">
                         {edit
                           ? <span className="pin">
                               <input aria-label={`Next month, ${o.projectName} › ${o.name}, ${l.product}`} type="number" inputMode="decimal" min={0} step="any"

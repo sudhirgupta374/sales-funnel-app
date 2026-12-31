@@ -816,3 +816,30 @@ html.modal-open, html.modal-open body { overflow: hidden; }
   .section .table-wrap.list tfoot { display: none; }
 }
 .sku-code { margin-left: 14px; }
+@media (max-width: 640px) {
+  /* Projections on phones: Balance and Next month only (Full view on a computer has the rest) */
+  table.projections td[data-label^="Next 3 months"], table.projections td[data-label^="This year"], table.projections td[data-label^="Spill over"] { display: none !important; }
+  table.projections td.pcell.in { grid-column: auto; }
+  table.projections tr:not(.group) { padding: 8px 12px; gap: 4px 12px; }
+  table.projections .pin { gap: 4px; }
+  table.projections .pin input { min-height: 36px; height: 36px; padding: 4px 8px; font-size: 16px; }
+  table.projections .pin .unit { font-size: 12px; color: var(--muted); }
+  table.projections .pcell .lakh { display: block; font-size: 12px; color: var(--muted); }
+  table.projections td.pprod { font-size: 14px; }
+  table.projections tr.group { padding: 10px 12px; gap: 6px 12px; }
+}
+@media (max-width: 640px) {
+  table.projections td.pprod { padding-left: 0 !important; }
+  /* order card: execution chip and the ✓ / ↺ on the name's line would crowd it, so keep them compact */
+  table.projections tr.group td.pexec .chip { min-height: 32px; padding: 0 12px; font-size: 13px; }
+  table.projections tr.group td.pact button, table.projections tr.group td.pact .badge { min-height: 32px; font-size: 13px; }
+}
+@media (max-width: 640px) { table.projections tr.group td.pact .badge { display: inline-flex; align-items: center; min-height: 28px; } }
+@media (max-width: 640px) {
+  /* the order being worked on stays at the top while scrolling through its products */
+  table.projections tbody { overflow: clip; }
+  table.projections tr.group { position: sticky; top: 0; z-index: 15; box-shadow: 0 2px 6px rgba(0,0,0,.08); }
+  table.projections tr.group td:first-child { padding-left: 46px !important; min-height: 36px; }
+  /* on Projections the toolbar scrolls away normally, so the order header can sit at the very top */
+  .main:has(table.projections) .list-toolbar { position: static; }
+}
