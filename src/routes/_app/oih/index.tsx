@@ -2,7 +2,7 @@ import { Link, createFileRoute, useNavigate } from '@tanstack/react-router'
 import { useState } from 'react'
 import { DataTable, parseTableState, stringifyTableState, type TableState } from '../../../components/DataTable.tsx'
 import { PageHead } from '../../../components/PageHead.tsx'
-import { Badge, Field, FiltersButton, fmtL, fmtMonth, fmtNum } from '../../../components/ui.tsx'
+import { Badge, DownloadButton, Field, FiltersButton, fmtL, fmtMonth, fmtNum } from '../../../components/ui.tsx'
 import { listOrdersFn } from '../../../lib/api.ts'
 import { OIH_LABEL, oihKind } from '../../../lib/oih.ts'
 import { ordersSearch } from '../../../lib/schemas.ts'
@@ -43,7 +43,7 @@ function Orders() {
         info={closedPage ? 'Orders that are short-closed or fully billed. One that is made active again goes back to Order in hand.'
           : 'Active and on-hold orders. Open one to record billing as POs come in. Short-closed and completed orders are on their own page; monthly projections are under Projections.'}>
         {closedPage ? <Link className="btn" to="/oih" search={(s) => ({ owner: s.owner })}>← Order in hand</Link> : null}
-        <a className="btn" href="/api/export/open-log" title="The Excel log; its third sheet is OIH">Export log</a>
+        <DownloadButton url="/api/export/open-log" title="The Excel log; its third sheet is OIH">Export log</DownloadButton>
       </PageHead>
       <DataTable rows={rows} state={tableState} onState={setTableState} footer search="Search project, opportunity, account, PA / PBA…"
         summary={<>{rows.length} {rows.length === 1 ? 'order' : 'orders'} · balance {fmtL(rows.reduce((s, r) => s + r.balanceL, 0))}</>}

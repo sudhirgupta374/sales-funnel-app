@@ -77,17 +77,26 @@ function OpportunityPage() {
 
   return (
     <div>
-      <PageHead title={`${o.code ?? ''} · ${o.name}`} crumbs={[
+      <PageHead code={o.code} title={<><span className="phone-only-inline">{o.projectName} › </span>{o.name}
+        {o.applicatorName ? <span className="phone-only-inline title-pa"> · {o.applicatorName}</span> : null}</>} more={[
+        { label: details ? 'Hide details' : 'Details', onClick: () => setDetails((v) => !v) },
+        { label: `Activity (${o.activity.length})`, onClick: () => setActivity(true) },
+        { label: 'Edit details', onClick: () => setDialog('edit'), hidden: !canEdit },
+        { label: 'SPA', onClick: () => setDialog('spa') },
+        { label: 'Copy…', onClick: () => setDialog('copy') },
+        { label: 'Order in hand', onClick: () => navigate({ to: '/oih/$id', params: { id: o.id } }), hidden: o.stage !== 'won' },
+        { label: 'Delete', onClick: () => setDialog('delete'), danger: true, hidden: !(o.canDelete || admin) },
+      ]} crumbs={[
         { label: 'Projects', to: '/projects' },
         { label: o.projectName, to: '/projects/$id', params: { id: o.projectId } },
         { label: o.name },
       ]}>
-        {o.canDelete || admin ? <button type="button" className="danger" onClick={() => setDialog('delete')}
+        {o.canDelete || admin ? <button type="button" className="danger desk-only" onClick={() => setDialog('delete')}
           title={o.canDelete ? undefined : 'Its status has changed: normally it can only be dropped'}>Delete</button> : null}
       </PageHead>
 
-      <div className="card summary">
-        <div className="line">
+      <div className="card summary opp-summary">
+        <div className="line desk-only">
           <Badge text={masterName(meta, o.salesStatusId)} kind={o.stage === 'won' ? 'good' : o.stage === 'lost' ? 'bad' : o.stage === 'dropped' ? 'muted' : 'open'} />
           <span className="kv">{closed
             ? <><span className="k">{STAGE_LABEL[o.stage]}</span>{fmtMonth(o.outcomeMonth) || '–'}</>
@@ -100,13 +109,14 @@ function OpportunityPage() {
           {o.probability ? <span className="kv"><span className="k">Win probability</span><ProbBadge pct={o.probability.level.pct} /></span> : null}
         </div>
         <div className="bar">
-          <button type="button" onClick={() => setDetails((v) => !v)} aria-expanded={details}>{details ? 'Hide details ▴' : 'Details ▾'}</button>
+          <button type="button" className="desk-only" onClick={() => setDetails((v) => !v)} aria-expanded={details}>{details ? 'Hide details ▴' : 'Details ▾'}</button>
+          <div className="opp-value phone-only-flex"><span className="k">{o.stage === 'won' ? 'Current value' : 'Value'}</span><strong>{fmtL(o.valueL)}</strong></div>
           <button type="button" className="primary" onClick={() => setDialog('status')}>Change status</button>
-          <button type="button" onClick={() => setActivity(true)}>Activity <span className="count">{o.activity.length}</span></button>
-          {canEdit ? <button type="button" onClick={() => setDialog('edit')}>Edit details</button> : null}
-          <button type="button" onClick={() => setDialog('spa')} title="Special Price Approval sheet for rate approval">SPA</button>
-          <button type="button" onClick={() => setDialog('copy')} title="A new open opportunity with the same scope, for another applicator or distributor">Copy…</button>
-          {o.stage === 'won' ? <Link className="btn" to="/oih/$id" params={{ id: o.id }}>Order in hand</Link> : null}
+          <button type="button" className="desk-only" onClick={() => setActivity(true)}>Activity <span className="count">{o.activity.length}</span></button>
+          {canEdit ? <button type="button" className="desk-only" onClick={() => setDialog('edit')}>Edit details</button> : null}
+          <button type="button" className="desk-only" onClick={() => setDialog('spa')} title="Special Price Approval sheet for rate approval">SPA</button>
+          <button type="button" className="desk-only" onClick={() => setDialog('copy')} title="A new open opportunity with the same scope, for another applicator or distributor">Copy…</button>
+          {o.stage === 'won' ? <Link className="btn desk-only" to="/oih/$id" params={{ id: o.id }}>Order in hand</Link> : null}
         </div>
         {details ? (
           <div className="details">

@@ -66,25 +66,25 @@ function OrderPage() {
 
       <div className="section">
         <h2>Products</h2>
-        <div className="table-wrap"><table>
+        <div className="table-wrap line-cards"><table>
           <thead><tr><th>Product</th><th>Areas</th><th className="num">Price per pack (₹)</th><th className="num">Ordered</th><th className="num">Order value (₹ L)</th>
             <th className="num">Billed</th><th className="num">Billed value (₹ L)</th><th className="num">Balance</th><th className="num">Balance value (₹ L)</th></tr></thead>
           <tbody>{o.lines.map((l) => (
             <tr key={l.productId}>
               <td><strong>{l.product}</strong><div className="muted">{l.sapCode} · {fmtNum(l.packSize)} {l.unit} {l.packType}</div></td>
-              <td className="muted">{l.areas}</td>
-              <td className="num">{fmtNum(l.pricePerPack)}</td>
-              <td className="num">{packs(l.packs, l.packType)}<div className="hint">{fmtNum(l.packs * l.packSize)} {l.unit}</div></td>
-              <td className="num">{fmtNum(l.valueL)}</td>
-              <td className={`num ${l.billedPacks > l.packs ? 'warn-text' : ''}`} title={l.billedPacks > l.packs ? 'Billed more than ordered' : undefined}>
+              <td className="muted" data-label="Areas">{l.areas}</td>
+              <td className="num" data-label="Price per pack (₹)">{fmtNum(l.pricePerPack)}</td>
+              <td className="num" data-label="Ordered">{packs(l.packs, l.packType)}<div className="hint">{fmtNum(l.packs * l.packSize)} {l.unit}</div></td>
+              <td className="num" data-label="Order value (₹ L)">{fmtNum(l.valueL)}</td>
+              <td className={`num ${l.billedPacks > l.packs ? 'warn-text' : ''}`} data-label="Billed" title={l.billedPacks > l.packs ? 'Billed more than ordered' : undefined}>
                 {packs(l.billedPacks, l.packType)}<div className="hint">{fmtNum(l.billedPacks * l.packSize)} {l.unit}</div></td>
-              <td className="num">{fmtNum((l.billedPacks * l.pricePerPack) / 1e5)}</td>
-              <td className="num"><strong>{packs(l.balancePacks, l.packType)}</strong><div className="hint">{fmtNum(l.balancePacks * l.packSize)} {l.unit}</div></td>
-              <td className="num"><strong>{fmtNum((l.balancePacks * l.pricePerPack) / 1e5)}</strong></td>
+              <td className="num" data-label="Billed value (₹ L)">{fmtNum((l.billedPacks * l.pricePerPack) / 1e5)}</td>
+              <td className="num" data-label="Balance"><strong>{packs(l.balancePacks, l.packType)}</strong><div className="hint">{fmtNum(l.balancePacks * l.packSize)} {l.unit}</div></td>
+              <td className="num" data-label="Balance value (₹ L)"><strong>{fmtNum((l.balancePacks * l.pricePerPack) / 1e5)}</strong></td>
             </tr>
           ))}</tbody>
-          {o.lines.length ? <tfoot><tr><td colSpan={4}>Total</td><td className="num">{fmtNum(t.valueL)}</td><td /><td className="num">{fmtNum(t.billedL)}</td><td />
-            <td className="num"><strong>{fmtNum(t.balanceL)}</strong></td></tr></tfoot> : null}
+          {o.lines.length ? <tfoot><tr><td colSpan={4}>Total</td><td className="num" data-label="Order value (₹ L)">{fmtNum(t.valueL)}</td><td /><td className="num" data-label="Billed value (₹ L)">{fmtNum(t.billedL)}</td><td />
+            <td className="num" data-label="Balance value (₹ L)"><strong>{fmtNum(t.balanceL)}</strong></td></tr></tfoot> : null}
         </table></div>
         {!o.lines.length ? <p className="muted">This order has no products: add them on the opportunity’s application areas.</p> : null}
       </div>
@@ -93,14 +93,14 @@ function OrderPage() {
         <div className="card">
           <h2>Billing</h2>
           {o.billing.length ? (
-            <table className="lines"><thead><tr><th>Date</th><th>PO / invoice</th><th>Product</th><th className="num">Packs</th><th /></tr></thead>
+            <div className="table-wrap line-cards"><table className="lines"><thead><tr><th>Date</th><th>PO / invoice</th><th>Product</th><th className="num">Packs</th><th /></tr></thead>
               <tbody>{o.billing.map((b) => (
                 <tr key={b.id}>
-                  <td>{b.billedOn.split('-').reverse().join('/')}</td><td>{b.reference || '–'}<div className="hint">{b.userName ?? ''}{b.remarks ? ` · ${b.remarks}` : ''}</div></td>
-                  <td>{b.productName}</td><td className="num">{fmtNum(b.packs)}</td>
-                  <td>{b.createdBy === meta.user.id || manager ? <button type="button" className="link danger-text" onClick={() => removeBilling(b.id)}>Remove</button> : null}</td>
+                  <td>{b.billedOn.split('-').reverse().join('/')}</td><td data-label="PO / invoice">{b.reference || '–'}<div className="hint">{b.userName ?? ''}{b.remarks ? ` · ${b.remarks}` : ''}</div></td>
+                  <td data-label="Product">{b.productName}</td><td className="num" data-label="Packs">{fmtNum(b.packs)}</td>
+                  <td className="line-action">{b.createdBy === meta.user.id || manager ? <button type="button" className="link danger-text" onClick={() => removeBilling(b.id)}>Remove</button> : null}</td>
                 </tr>
-              ))}</tbody></table>
+              ))}</tbody></table></div>
           ) : <p className="muted">No billing yet.</p>}
           {o.billingByMonth.length ? <>
             <h3 style={{ marginTop: 14 }}>By month</h3>
@@ -137,23 +137,23 @@ function BillingDialog({ order: o, onClose, onSaved }: { order: OrderDetail; onC
           <Field name="reference" label="PO / invoice number" />
           <Field name="remarks" label="Remarks" wide />
         </div>
-        <table className="lines" style={{ marginTop: 12 }}>
+        <div className="table-wrap line-cards" style={{ marginTop: 12 }}><table className="lines">
           <thead><tr><th>Product</th><th className="num">Balance</th><th className="num">Packs billed now</th></tr></thead>
           <tbody>{o.lines.map((l) => {
             const p = packsOf(l)
             const typed = Number(qty[l.productId]) > 0
             return (
               <tr key={l.productId}><td>{l.product}<div className="hint">{fmtNum(l.packSize)} {l.unit} {l.packType}</div></td>
-                <td className="num">{packs(l.balancePacks, l.packType)}<div className="hint">{fmtNum(l.balancePacks * size(l))} {l.unit}</div></td>
-                <td className="num">
-                  <span className="unit-input"><input aria-label={`Billed now: ${l.product}`} type="number" min={0} step="any" value={qty[l.productId] ?? ''}
+                <td className="num" data-label="Balance">{packs(l.balancePacks, l.packType)}<div className="hint">{fmtNum(l.balancePacks * size(l))} {l.unit}</div></td>
+                <td className="num" data-label="Packs billed now">
+                  <span className="unit-input"><input aria-label={`Billed now: ${l.product}`} type="number" inputMode="decimal" min={0} step="any" value={qty[l.productId] ?? ''}
                     onChange={(e) => setQty((q) => ({ ...q, [l.productId]: e.target.value }))} />
                     <span className="muted">{l.packType || 'packs'}</span></span>
                   {typed ? <div className="hint">= {fmtNum(p * size(l))} {l.unit}</div> : null}
                   {p > l.balancePacks + 1e-9 ? <div className="hint warn-text">More than the balance (allowed)</div> : null}</td></tr>
             )
           })}</tbody>
-        </table>
+        </table></div>
         <p className="hint">The value is worked out from the order’s price per pack. Leave a product empty if it wasn’t billed.</p>
         <ErrorBox error={error} />
         <div className="form-actions"><button type="button" onClick={onClose}>Cancel</button><button type="submit" className="primary" disabled={busy}>Save billing</button></div>

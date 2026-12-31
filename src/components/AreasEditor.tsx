@@ -4,7 +4,7 @@
 // <AreasGrid> (the editable grid) is also used for the awarded quantities when an opportunity is won.
 import { useMemo, useState } from 'react'
 import { SplitDialog } from './SplitDialog.tsx'
-import { ErrorBox, Modal, SearchSelect, fmtNum, useFeedback, type SelectOption } from './ui.tsx'
+import { ErrorBox, Modal, MoreMenu, SearchSelect, fmtNum, useFeedback, type SelectOption } from './ui.tsx'
 import { saveAreasFn } from '../lib/api.ts'
 import { linePacks, lineQty, lineValueL } from '../lib/masters.ts'
 import { masterById, masterName, masterOptions, mastersOf, packLabel, useMeta, useProductLabel } from '../lib/session.ts'
@@ -42,6 +42,15 @@ const lineValue = (a: Area, l: Line) => {
 export const gridValue = (areas: Area[]) => areas.reduce((s, a) => s + a.lines.reduce((x, l) => x + lineValue(a, l), 0), 0)
 
 /** The editable grid of areas and product lines. */
+/** Brings an area's card to the top of the screen (below the fixed menu button on phones). */
+export function scrollToArea(selector: string) {
+  requestAnimationFrame(() => requestAnimationFrame(() => {
+    const el = document.querySelector<HTMLElement>(selector)
+    if (!el) return
+    window.scrollTo({ top: el.getBoundingClientRect().top + window.scrollY - 64, behavior: 'smooth' })
+  }))
+}
+
 export function AreasGrid({ areas, onChange, totalLabel = 'Opportunity value' }: {
   areas: Area[]; onChange: (fn: (list: Area[]) => Area[]) => void; totalLabel?: string
 }) {
@@ -66,8 +75,18 @@ export function AreasGrid({ areas, onChange, totalLabel = 'Opportunity value' }:
   }
   const setLine = (areaKey: number, lineKey: number, patch: Partial<Line>) =>
     onChange((list) => list.map((a) => (a.key !== areaKey ? a : { ...a, lines: a.lines.map((l) => (l.key === lineKey ? { ...l, ...patch } : l)) })))
-  const addArea = () => onChange((list) => [...list, { key: nextKey++, areaId: '', qty: '', unitId: fallbackUnit, lines: [blankLine()] }])
-  const removeArea = (key: number) => onChange((list) => list.filter((a) => a.key !== key))
+  const addArea = () => {
+    const key = nextKey++
+    onChange((list) => [...list, { key, areaId: '', qty: '', unitId: fallbackUnit, lines: [blankLine()] }])
+    scrollToArea(`[data-area-key="${key}"]`)
+  }
+  const { confirm } = useFeedback()
+  const removeArea = async (key: number) => {
+    const a = areas.find((x) => x.key === key)
+    const name = a?.areaId ? masterName(meta, Number(a.areaId)) : ''
+    if (!(await confirm(`Remove ${name ? `the area “${name}”` : 'this area'} and its products?`, 'Remove'))) return
+    onChange((list) => list.filter((x) => x.key !== key))
+  }
   const addLine = (areaKey: number) => onChange((list) => list.map((a) => (a.key === areaKey ? { ...a, lines: [...a.lines, blankLine()] } : a)))
   const removeLine = (areaKey: number, lineKey: number) =>
     onChange((list) => list.map((a) => (a.key === areaKey ? { ...a, lines: a.lines.filter((l) => l.key !== lineKey) } : a)))
@@ -79,18 +98,18 @@ export function AreasGrid({ areas, onChange, totalLabel = 'Opportunity value' }:
       {areas.map((a, ai) => {
         const areaUnit = masterName(meta, Number(a.unitId))
         return (
-          <div className="card area" key={a.key}>
+          <div className="card area" key={a.key} data-area-key={a.key} data-src-area={a.srcAreaId ?? ''}>
             <div className="area-head">
               <span className="area-no">{ai + 1}</span>
               <SearchSelect ariaLabel="Application area" placeholder="— application area —" value={a.areaId} options={areaOptions(a.areaId)} onChange={(v) => pickArea(a.key, v)} />
-              <input aria-label="Area quantity" type="number" min={0} step="any" placeholder="Area qty" value={a.qty}
+              <input aria-label="Area quantity" type="number" inputMode="decimal" min={0} step="any" placeholder="Area qty" value={a.qty}
                 onChange={(e) => setArea(a.key, { qty: e.target.value })} />
               <SearchSelect className="unit" ariaLabel="Area unit" noBlank value={a.unitId} options={areaUnitOptions(a.unitId)} onChange={(v) => setArea(a.key, { unitId: v })} />
               <span className="spacer" />
               <strong>₹{fmtNum(areaValue(a))} L</strong>
-              <button type="button" className="link danger-text" onClick={() => removeArea(a.key)}>Remove area</button>
+              <button type="button" className="link danger-text remove-area" onClick={() => removeArea(a.key)}>Remove area</button>
             </div>
-            <div className="table-wrap">
+            <div className="table-wrap line-cards">
               <table className="lines">
                 <thead>
                   <tr>
@@ -107,28 +126,31 @@ export function AreasGrid({ areas, onChange, totalLabel = 'Opportunity value' }:
                     const rate = num(l.rate)
                     return (
                       <tr key={l.key}>
-                        <td className="product-cell">
+                        <td className="product-cell" data-label="Product">
                           <SearchSelect ariaLabel="Product" placeholder="— choose a product —" value={l.productId} options={productOptions(l.productId)}
                             onChange={(v) => { const np = productById.get(v); setLine(a.key, l.key, { productId: v, rate: np ? String(np.rate) : '', packSize: np?.packSize || 1 }) }} />
+                          {p ? <div className="hint phone-pack">{packLabel(p.packSize, unit, '')}{p.sapCode ? <span className="sku-code">{p.sapCode}</span> : null}</div> : null}
                         </td>
-                        <td className="muted nowrap">{p ? packLabel(p.packSize, unit, p.packType) : ''}</td>
-                        <td className="num">
+                        <td className="muted nowrap" data-label="Pack">{p ? packLabel(p.packSize, unit, p.packType) : ''}</td>
+                        <td className="num line-in" data-label="Consumption">
                           <div className="unit-input">
-                            <input aria-label="Consumption" type="number" min={0} step="any" value={l.consumption} disabled={!p}
+                            <input aria-label="Consumption" type="number" inputMode="decimal" min={0} step="any" value={l.consumption} disabled={!p}
                               onChange={(e) => setLine(a.key, l.key, { consumption: e.target.value })} />
                             <span className="muted">{p ? `${unit}/${areaUnit}` : ''}</span>
                           </div>
                         </td>
-                        <td className="num">{p && Number.isFinite(packs) && packs > 0
+                        <td className="num" data-label="Quantity">{p && Number.isFinite(packs) && packs > 0
                           ? <>{fmtNum(packs, 0)} {p.packType || 'packs'}<div className="hint">{fmtNum(packs * l.packSize)} {unit}</div></> : ''}</td>
-                        <td className="num">
-                          <input aria-label="Price per unit" type="number" min={0} step="any" value={l.rate} disabled={!p}
+                        <td className="num line-in" data-label="Price per unit (₹)">
+                          <input aria-label="Price per unit" type="number" inputMode="decimal" min={0} step="any" value={l.rate} disabled={!p}
                             onChange={(e) => setLine(a.key, l.key, { rate: e.target.value })} />
                           {p && listRate != null && rate !== listRate ? <div className="hint">List ₹{fmtNum(listRate)}</div> : null}
                         </td>
-                        <td className="num">{p && Number.isFinite(rate) ? fmtNum(rate * l.packSize) : ''}</td>
-                        <td className="num"><strong>{p ? fmtNum(lineValue(a, l)) : ''}</strong></td>
-                        <td><button type="button" className="link" aria-label="Remove product" onClick={() => removeLine(a.key, l.key)}>✕</button></td>
+                        <td className="num" data-label="Price per pack (₹)">{p && Number.isFinite(rate) ? fmtNum(rate * l.packSize) : ''}</td>
+                        <td className="num line-value" data-label="Value (₹ L)"><strong>{p ? fmtNum(lineValue(a, l)) : ''}</strong></td>
+                        <td className="line-remove"><button type="button" className="link" aria-label="Remove product" title="Remove product" onClick={() => removeLine(a.key, l.key)}>
+                          <svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><path d="M5 5l10 10M15 5L5 15" stroke="currentColor" strokeWidth="2" strokeLinecap="round" /></svg>
+                        </button></td>
                       </tr>
                     )
                   })}
@@ -142,7 +164,7 @@ export function AreasGrid({ areas, onChange, totalLabel = 'Opportunity value' }:
       <div className="areas-foot">
         <button type="button" onClick={addArea}>+ Add application area</button>
         <span className="spacer" />
-        <span>{totalLabel}: <strong>₹{fmtNum(gridValue(areas))} L</strong></span>
+        <span className="desk-only">{totalLabel}: <strong>₹{fmtNum(gridValue(areas))} L</strong></span>
       </div>
     </>
   )
@@ -164,10 +186,13 @@ export function AreasEditor({ opportunity, onSaved }: { opportunity: Opportunity
   const [splitting, setSplitting] = useState(false)
 
   const change = (fn: (list: Area[]) => Area[]) => { setAreas(fn); setDirty(true) }
-  const startEdit = (withNewArea = false) => {
+  const startEdit = (withNewArea = false, focusAreaId?: number) => {
     const rows = fromDetail(opportunity)
     const unit = String(mastersOf(meta, 'unit').find((u) => u.active && u.tag !== 'product')?.id ?? '')
-    setAreas(withNewArea ? [...rows, { key: nextKey++, areaId: '', qty: '', unitId: unit, lines: [blankLine()] }] : rows)
+    const newKey = nextKey++
+    setAreas(withNewArea ? [...rows, { key: newKey, areaId: '', qty: '', unitId: unit, lines: [blankLine()] }] : rows)
+    if (withNewArea) scrollToArea(`[data-area-key="${newKey}"]`)
+    else if (focusAreaId) scrollToArea(`[data-src-area="${focusAreaId}"]`)
     setDirty(withNewArea)
     setReason('')
     setError(null)
@@ -176,6 +201,19 @@ export function AreasEditor({ opportunity, onSaved }: { opportunity: Opportunity
   const cancel = async () => {
     if (dirty && !(await confirm('Discard your changes to the application areas?', 'Discard'))) return
     setAreas(fromDetail(opportunity)); setDirty(false); setError(null); setEditing(false)
+  }
+  // ⋯ on an area: delete it straight away (after the confirmation); a won opportunity first asks why the scope changes
+  const deleteArea = async (srcAreaId: number, name: string) => {
+    if (!(await confirm(`Remove the area “${name}” and its products?`, 'Remove'))) return
+    const rows = fromDetail(opportunity).filter((a) => a.srcAreaId !== srcAreaId)
+    setAreas(rows)
+    if (won) { setReason(''); setReasonError(null); setDirty(true); setEditing(true); setAsking(true); return }
+    setBusy(true)
+    try {
+      await saveAreasFn({ data: { id: opportunity.id, areas: toPayload(rows) } })
+      toast('Area removed')
+      onSaved()
+    } catch (e) { toast((e as Error).message, 'error'); setAreas(fromDetail(opportunity)) } finally { setBusy(false) }
   }
   // A won opportunity: Save first asks why the scope is changing (a popup), then saves.
   const [asking, setAsking] = useState(false)
@@ -200,13 +238,13 @@ export function AreasEditor({ opportunity, onSaved }: { opportunity: Opportunity
 
   const head = (
     <div className="section-head">
-      <h2>Application areas & products</h2>
+      <h2>Application areas<span className="phone-hide"> & products</span></h2>
       {closed || editing ? null : (
         <div className="actions" style={{ display: 'flex', gap: 8 }}>
-          {opportunity.areas.length ? <button type="button" onClick={() => setSplitting(true)}
+          {opportunity.areas.length ? <button type="button" className="desk-only" onClick={() => setSplitting(true)}
             title="Give part of this scope to another applicator, as a separate opportunity">Split…</button> : null}
-          {opportunity.areas.length ? <button type="button" onClick={() => startEdit()}>Edit</button> : null}
-          <button type="button" className="primary" onClick={() => startEdit(true)}>+ Add area</button>
+          {opportunity.areas.length ? <button type="button" className="desk-only" onClick={() => startEdit()}>Edit</button> : null}
+          <button type="button" className="primary" onClick={() => startEdit(true)}>+ <span className="phone-hide">Add area</span><span className="phone-only-inline">New</span></button>
         </div>
       )}
     </div>
@@ -262,9 +300,14 @@ export function AreasEditor({ opportunity, onSaved }: { opportunity: Opportunity
               <span className="muted">{fmtNum(a.qty)} {unit}</span>
               <span className="spacer" />
               <strong>₹{fmtNum(value)} L</strong>
+              {closed ? null : <MoreMenu className="phone-only area-more" label="Area actions" items={[
+                { label: 'Edit', onClick: () => startEdit(false, a.id) },
+                { label: 'Split…', onClick: () => setSplitting(true) },
+                { label: 'Delete area', danger: true, onClick: () => deleteArea(a.id, masterName(meta, a.areaId) || 'this area') },
+              ]} />}
             </div>
             {a.lines.length ? (
-              <div className="table-wrap">
+              <div className="table-wrap line-cards">
                 <table className="lines">
                   <thead><tr><th>Product</th><th>Pack</th><th className="num">Consumption</th><th className="num">Quantity</th>
                     <th className="num">Price per unit (₹)</th><th className="num">Price per pack (₹)</th><th className="num">Value (₹ L)</th></tr></thead>
@@ -275,13 +318,13 @@ export function AreasEditor({ opportunity, onSaved }: { opportunity: Opportunity
                       const packs = linePacks(a.qty, l.consumption, l.packSize)
                       return (
                         <tr key={l.id}>
-                          <td>{p ? productLabel(p) : '–'}{l.skuCheck ? <> <span className="badge warn" title="Switched to this SKU automatically from an older product: please check the pack">check SKU</span></> : null}</td>
-                          <td className="muted nowrap">{p ? packLabel(l.packSize, pu, p.packType) : ''}</td>
-                          <td className="num">{fmtNum(l.consumption)} {pu}/{unit}</td>
-                          <td className="num">{l.packSize !== 1 ? <>{fmtNum(packs, 0)} {p?.packType || 'packs'}<div className="hint">{fmtNum(lineQty(a.qty, l.consumption, l.packSize))} {pu}</div></> : `${fmtNum(lineQty(a.qty, l.consumption))} ${pu}`}</td>
-                          <td className="num">{fmtNum(l.rate)}</td>
-                          <td className="num">{fmtNum(l.rate * l.packSize)}</td>
-                          <td className="num"><strong>{fmtNum(lineValueL(a.qty, l.consumption, l.rate, l.packSize))}</strong></td>
+                          <td data-label="Product">{p ? productLabel(p) : '–'}{p ? <div className="hint phone-pack">{packLabel(l.packSize, pu, '')}{p.sapCode ? <span className="sku-code">{p.sapCode}</span> : null}</div> : null}{l.skuCheck ? <> <span className="badge warn" title="Switched to this SKU automatically from an older product: please check the pack">check SKU</span></> : null}</td>
+                          <td className="muted nowrap" data-label="Pack">{p ? packLabel(l.packSize, pu, p.packType) : ''}</td>
+                          <td className="num" data-label="Consumption">{fmtNum(l.consumption)} {pu}/{unit}</td>
+                          <td className="num" data-label="Quantity">{l.packSize !== 1 ? <>{fmtNum(packs, 0)} {p?.packType || 'packs'}<div className="hint">{fmtNum(lineQty(a.qty, l.consumption, l.packSize))} {pu}</div></> : `${fmtNum(lineQty(a.qty, l.consumption))} ${pu}`}</td>
+                          <td className="num" data-label="Price per unit (₹)">{fmtNum(l.rate)}</td>
+                          <td className="num" data-label="Price per pack (₹)">{fmtNum(l.rate * l.packSize)}</td>
+                          <td className="num" data-label="Value (₹ L)"><strong>{fmtNum(lineValueL(a.qty, l.consumption, l.rate, l.packSize))}</strong></td>
                         </tr>
                       )
                     })}
@@ -293,7 +336,7 @@ export function AreasEditor({ opportunity, onSaved }: { opportunity: Opportunity
         )
       })}
       {opportunity.areas.length ? (
-        <div className="areas-foot"><span className="spacer" />
+        <div className="areas-foot desk-only"><span className="spacer" />
           {won && opportunity.wonValueL != null
             ? <span>Won value: <strong>₹{fmtNum(opportunity.wonValueL)} L</strong> · current ₹{fmtNum(opportunity.valueL)} L</span>
             : <span>Opportunity value: <strong>₹{fmtNum(opportunity.valueL)} L</strong></span>}

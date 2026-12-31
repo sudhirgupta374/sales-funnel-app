@@ -2,7 +2,7 @@ import { Link, createFileRoute, useNavigate } from '@tanstack/react-router'
 import { useEffect, useState } from 'react'
 import { PageHead } from '../../../components/PageHead.tsx'
 import { DataTable, parseTableState, stringifyTableState, type TableState } from '../../../components/DataTable.tsx'
-import { Badge, Field, FiltersButton, ListToolbar, ProbBadge, fmtDate, fmtL, fmtMonth, fmtNum, plural, thisMonth } from '../../../components/ui.tsx'
+import { Badge, DownloadButton, Field, FiltersButton, ListToolbar, ProbBadge, fmtDate, fmtL, fmtMonth, fmtNum, plural, thisMonth } from '../../../components/ui.tsx'
 import { STAGE_LABEL } from '../../../lib/masters.ts'
 import { listProjectsFn } from '../../../lib/api.ts'
 import { masterName, masterOptions, useIsManager, useMeta } from '../../../lib/session.ts'
@@ -53,9 +53,9 @@ function Projects() {
     <div>
       <PageHead title={search.dropped ? 'Dropped projects' : 'Projects'} info={search.dropped ? 'Projects whose opportunities are all lost or dropped. Open one to restore it.' : undefined}>
         {search.dropped ? <Link className="btn" to="/projects">← Projects</Link> : null}
-        <a className="btn" href={`/api/export/open-log?${new URLSearchParams(Object.entries(serverFilters)
+        <DownloadButton url={`/api/export/open-log?${new URLSearchParams(Object.entries(serverFilters)
           .filter(([, v]) => v !== undefined).map(([k, v]) => [k, String(v)])).toString()}`}
-          title="Sheet 1: open opportunities · Sheet 2: won & lost — in the sales-log layout, following the Filters panel">Export log</a>
+          title="Sheet 1: open opportunities · Sheet 2: won & lost — in the sales-log layout, following the Filters panel">Export log</DownloadButton>
         <Link className="btn primary" to="/projects/new">+ New<span className="phone-hide"> project</span></Link>
       </PageHead>
       <ListToolbar search={{ id: 'project-q', value: q, onChange: setQ, placeholder: 'Search code, project, account, contact…' }}

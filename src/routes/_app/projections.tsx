@@ -181,8 +181,8 @@ function Projections() {
           <Link to="/projections" search={(s) => ({ ...s, view: 'full' as const })} className={full ? 'on' : ''} title="Next month, next 3 months, this year and spill over (read-only)">Full view</Link>
         </span>
         {due.length && !search.due ? <button type="button" onClick={() => set('due')('1')}>Only to do</button> : null}
-        <button type="button" onClick={() => setOpen(new Set(orders.map((o) => o.id)))}>Expand all</button>
-        <button type="button" onClick={() => setOpen(new Set())}>Collapse all</button>
+        <button type="button" className="phone-hide-btn" onClick={() => setOpen(new Set(orders.map((o) => o.id)))}>Expand all</button>
+        <button type="button" className="phone-hide-btn" onClick={() => setOpen(new Set())}>Collapse all</button>
       </ListToolbar>
       {showFilters ? (
         <div className="card filter-panel"><div className="filters">
@@ -226,8 +226,9 @@ function Projections() {
                       title="Execution start and duration: the automatic projection is worked out from these. Click to change.">
                       {o.execStart && o.durationMonths ? `${fmtMonth(o.execStart)} · ${fmtNum(o.durationMonths)} m` : 'Set ▸'}</button>
                   </td>
-                  <td className="num">₹{rupees(t.bal)} L</td><td className="num">₹{rupees(t.nm)} L</td><td className="num">₹{rupees(t.n3)} L</td>
-                  {full ? <><td className="num">₹{rupees(t.cy)} L</td><td className="num">₹{rupees(t.spill)} L</td></> : null}
+                  <td className="num" data-label="Balance">₹{rupees(t.bal)} L</td><td className="num" data-label={`Next month · ${fmtMonth(data.cycle)}`}>₹{rupees(t.nm)} L</td>
+                  <td className="num" data-label={`Next 3 months · ${n3Label}`}>₹{rupees(t.n3)} L</td>
+                  {full ? <><td className="num" data-label={`This year · ${cyLabel}`}>₹{rupees(t.cy)} L</td><td className="num" data-label={`Spill over · after ${y}`}>₹{rupees(t.spill)} L</td></> : null}
                   <td className="pact" onClick={(e) => e.stopPropagation()}>{orderAction(o)}</td>
                 </tr>
                 {isOpen ? o.lines.map((l) => {
@@ -242,11 +243,11 @@ function Projections() {
                         {l.projection === 'manual' && !typed ? <span className="muted" title={l.saved ? `Typed by ${l.saved.by} · ${fmtDate(l.saved.at)}` : 'Typed'}> ✎</span> : null}
                         {err ? <div className="danger-text perr">{err}</div> : null}</td>
                       <td className="pexec" />
-                      <td className="num pcell">{amount(l.balancePacks, l)}</td>
-                      <td className={`num pcell ${edit ? 'in' : ''}`}>
+                      <td className="num pcell" data-label="Balance">{amount(l.balancePacks, l)}</td>
+                      <td className={`num pcell ${edit ? 'in' : ''}`} data-label={`Next month · ${fmtMonth(data.cycle)}`}>
                         {edit
                           ? <span className="pin">
-                              <input aria-label={`Next month, ${o.projectName} › ${o.name}, ${l.product}`} type="number" min={0} step="any"
+                              <input aria-label={`Next month, ${o.projectName} › ${o.name}, ${l.product}`} type="number" inputMode="decimal" min={0} step="any"
                                 value={typed ? edits[k] : l.projection === 'none' ? '' : String(qtyOf(l.nextMonthPacks, l))} placeholder={l.projection === 'none' ? 'type' : undefined}
                                 onChange={(ev) => setEdits((x) => ({ ...x, [k]: ev.target.value }))} />
                               <span className="unit">{l.unit}</span>
@@ -257,10 +258,10 @@ function Projections() {
                           ? <span className="lakh" title="Billed in whole packs">→ {fmtNum(v.nm)} {l.packType || 'packs'} = {fmtNum(qtyOf(v.nm, l))} {l.unit}</span> : null}
                         <span className="lakh">{v ? `₹${rupees(lakh(v.nm, l))} L` : ''}</span>
                       </td>
-                      <td className="num pcell">{amount(v ? v.n3 : null, l)}</td>
+                      <td className="num pcell" data-label={`Next 3 months · ${n3Label}`}>{amount(v ? v.n3 : null, l)}</td>
                       {full ? <>
-                        <td className="num pcell">{amount(v ? v.cy : null, l)}</td>
-                        <td className="num pcell">{amount(v ? Math.max(0, l.balancePacks - v.cy) : null, l)}</td>
+                        <td className="num pcell" data-label={`This year · ${cyLabel}`}>{amount(v ? v.cy : null, l)}</td>
+                        <td className="num pcell" data-label={`Spill over · after ${y}`}>{amount(v ? Math.max(0, l.balancePacks - v.cy) : null, l)}</td>
                       </> : null}
                       <td className="pact" />
                     </tr>
@@ -269,8 +270,8 @@ function Projections() {
               </tbody>
             )
           })}
-          <tfoot><tr><td>Total</td><td /><td className="num">₹{rupees(totals.bal)} L</td><td className="num">₹{rupees(totals.nm)} L</td>
-            <td className="num">₹{rupees(totals.n3)} L</td>{full ? <><td className="num">₹{rupees(totals.cy)} L</td><td className="num">₹{rupees(totals.spill)} L</td></> : null}<td /></tr></tfoot>
+          <tfoot><tr><td>Total</td><td /><td className="num" data-label="Balance">₹{rupees(totals.bal)} L</td><td className="num" data-label="Next month">₹{rupees(totals.nm)} L</td>
+            <td className="num" data-label="Next 3 months">₹{rupees(totals.n3)} L</td>{full ? <><td className="num" data-label="This year">₹{rupees(totals.cy)} L</td><td className="num" data-label="Spill over">₹{rupees(totals.spill)} L</td></> : null}<td /></tr></tfoot>
         </table></div>
       )}
       {execFor ? <ExecutionDialog order={execFor} onClose={() => setExecFor(null)} onSaved={async () => { setExecFor(null); await router.invalidate() }} /> : null}

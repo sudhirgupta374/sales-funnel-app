@@ -602,3 +602,217 @@ html.modal-open, html.modal-open body { overflow: hidden; }
   .back-link:hover { text-decoration: none; }
   .back-link + .crumbs { display: none; }
 }
+
+/* ---------- phones: application areas and product lines ---------- */
+@media (max-width: 640px) {
+  .area-head { flex-wrap: wrap; gap: 8px; }
+  .area-head .select-wrap { flex: 1 1 calc(100% - 40px); width: auto; }
+  .area-head > input[type="number"] { flex: 1 1 0; min-width: 0; }
+  .area-head .select-wrap.unit { flex: 0 0 96px; width: 96px; }
+  .area-head .spacer { flex-basis: 100%; height: 0; }
+  /* each product line is a small card: product on top, then pack · consumption · quantity · prices · value */
+  .table-wrap.line-cards { overflow: visible; border: 0; background: none; }
+  .line-cards table, .line-cards tbody { display: block; }
+  .line-cards thead { display: none; }
+  .line-cards tr { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 14px; position: relative; border: 1px solid var(--border);
+    border-radius: var(--radius); background: var(--surface); padding: 10px 12px; margin-bottom: 8px; }
+  .line-cards td { display: block; padding: 0; border: 0; text-align: left; min-width: 0; }
+  .line-cards td::before { content: attr(data-label); display: block; font-size: 11px; color: var(--muted); line-height: 1.3; }
+  .line-cards td:first-child { grid-column: 1 / -1; padding-right: 34px; }
+  .line-cards td:first-child::before { display: none; }
+  .line-cards td.line-remove { position: absolute; top: 8px; right: 8px; }
+  .line-cards td.line-remove::before { display: none; }
+  .line-cards td input[type="number"] { width: 100%; text-align: left; }
+  .line-cards .unit-input { display: flex; gap: 6px; align-items: center; }
+  .line-cards .unit-input input { flex: 1; min-width: 0; }
+  .line-cards td:empty { display: none; }
+  table.lines .product-cell { min-width: 0; }
+  .areas-foot { flex-wrap: wrap; gap: 8px; }
+  .sticky-actions { flex-wrap: wrap; }
+}
+@media (max-width: 640px) {
+  .line-cards td.line-remove { width: 36px; height: 36px; overflow: visible; }
+  .line-cards td.line-remove button { width: 36px; height: 36px; min-height: 0; padding: 0; display: inline-flex; align-items: center; justify-content: center; color: var(--muted); }
+  /* area header: area name, then qty + unit, then value and Remove area on one line */
+  .area-head .spacer { display: block; flex: 0 0 100%; height: 0; } /* line break: value and Remove area under qty + unit */
+  .area-head > input[type="number"] { flex: 1 1 0; min-width: 90px; }
+  .area-head > .link.danger-text { margin-left: auto; }
+}
+@media (max-width: 640px) {
+  .line-cards td:first-child { position: static; background: none; z-index: auto; }
+  .line-cards td.line-remove { z-index: 2; }
+}
+
+/* ---------- phones: Projections ---------- */
+@media (max-width: 640px) {
+  .phone-hide-btn { display: none; }
+  .pinfo { font-size: 13px; }
+  .pinfo .pwin { display: flex; gap: 8px; align-items: center; margin-top: 6px; }
+  .pinfo .pwin select { flex: 1; min-width: 0; }
+  .proj-scroll { max-height: none; overflow: visible; border: 0; background: none; min-height: 0; }
+  table.projections, table.projections tbody, table.projections tfoot { display: block; }
+  table.projections thead { display: none; }
+  table.projections tbody { border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); margin-bottom: 10px; overflow: hidden; }
+  table.projections tr { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 12px; padding: 10px 12px; }
+  table.projections td { display: block; padding: 0; border: 0; text-align: left; position: static; background: none !important; box-shadow: none; min-width: 0; width: auto; }
+  table.projections td[data-label]::before { content: attr(data-label); display: block; font-size: 11px; color: var(--muted); line-height: 1.3; }
+  /* order row: name across, then the execution chip and the ✓ button, then the totals */
+  table.projections tr.group { background: var(--surface-2); }
+  table.projections tr.group td:first-child { grid-column: 1 / -1; }
+  table.projections tr.group td.pexec { grid-column: 1; grid-row: 2; }
+  table.projections tr.group td.pact { grid-column: 2; grid-row: 2; justify-self: end; }
+  /* product rows: product name across, then balance / next month / next 3 months */
+  table.projections tr:not(.group) { border-top: 1px solid var(--border); }
+  table.projections tr:not(.group) td.pprod { grid-column: 1 / -1; }
+  table.projections tr:not(.group) td.pexec, table.projections tr:not(.group) td.pact { display: none; }
+  table.projections td.pcell.in { grid-column: 1 / -1; }
+  table.projections .pin { display: flex; gap: 6px; align-items: center; }
+  table.projections .pin input { flex: 1; min-width: 0; width: auto; text-align: left; }
+  table.projections tfoot { border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface-2); }
+  table.projections tfoot td { position: static; font-weight: 650; }
+  table.projections tfoot td:first-child { grid-column: 1 / -1; }
+  table.projections tfoot td:empty { display: none; }
+}
+@media (max-width: 640px) {
+  table.projections td, table.projections tr.group td { border: 0 !important; box-shadow: none !important; }
+  .pinfo .pwin select { width: auto; max-width: 100%; }
+  .pinfo { overflow-wrap: anywhere; }
+  .list-toolbar .seg { order: 3; }
+}
+@media (max-width: 640px) {
+  .pinfo .pwin { margin-left: 0; width: 100%; }
+  .pinfo .pwin select { flex: 1 1 0; width: 0; min-width: 0; }
+}
+@media (max-width: 640px) {
+  .line-cards td.line-action { position: absolute; top: 10px; right: 12px; z-index: 2; }
+  .line-cards td.line-action::before { display: none; }
+  .line-cards td.line-action button { min-height: 0; font-size: 14px; }
+  .line-cards tfoot { display: block; }
+  .line-cards tfoot tr { background: var(--surface-2); }
+  .line-cards tfoot td:empty { display: none; }
+  .line-cards td[colspan] { grid-column: 1 / -1; }
+}
+@media (max-width: 640px) {
+  .line-cards td:first-child { padding-right: 46px; }
+  .line-cards td:first-child .select-wrap { width: 100%; }
+}
+
+/* ---------- phones: dropdowns, opportunity buttons, section buttons, product cards ---------- */
+.phone-pack { display: none; }
+@media (max-width: 640px) {
+  /* a dropdown opens as a panel at the top of the screen, short enough to stay above the keyboard */
+  .select-pop:not(.month-pop):not(.filter-pop) { top: calc(8px + env(safe-area-inset-top)) !important; bottom: auto !important; left: 8px !important;
+    right: 8px; width: auto !important; box-shadow: 0 10px 40px rgba(0,0,0,.3); }
+  .select-pop:not(.month-pop):not(.filter-pop) ul { max-height: 38vh !important; }
+  .select-pop li { padding: 10px 10px; }
+  /* opportunity buttons: equal buttons on two rows, no sideways scrolling */
+  .summary .bar, .bar { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; overflow: visible; flex-wrap: wrap; }
+  .summary .bar > *, .bar > * { min-width: 0; padding: 0 6px; font-size: 14px; justify-content: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  /* section heading with buttons (e.g. Application areas & products): title, then a row of normal-sized buttons */
+  .section-head { flex-wrap: wrap; gap: 8px; }
+  .section-head h2 { flex: 1 0 100%; font-size: 17px; }
+  .section-head .actions { display: flex; gap: 8px; width: 100%; }
+  .section-head .actions > * { flex: 1; min-height: 40px; font-size: 14px; padding: 0 8px; }
+  /* product cards: the pack size under the name instead of its own box */
+  .phone-pack { display: block; }
+  .line-cards td[data-label="Pack"] { display: none; }
+}
+@media (max-width: 640px) { .section-head .actions > * { justify-content: center; text-align: center; } }
+
+/* ---------- ⋯ menus, codes under titles ---------- */
+.title-block { min-width: 0; }
+.title-code { font-size: 12px; color: var(--muted); font-weight: 400; margin-top: 2px; font-variant-numeric: tabular-nums; }
+.phone-only-inline { display: none; }
+.more-btn { width: 40px; min-width: 40px; padding: 0; justify-content: center; }
+.more-pop { position: fixed; z-index: 110; min-width: 190px; background: var(--surface); border: 1px solid var(--border); border-radius: 10px;
+  box-shadow: 0 8px 30px rgba(0,0,0,.18); padding: 6px; display: flex; flex-direction: column; }
+.more-pop button { border: 0; background: none; text-align: left; justify-content: flex-start; padding: 10px 12px; border-radius: 6px; font-size: 15px; }
+.more-pop button:hover { background: var(--surface-2); }
+@media (max-width: 640px) {
+  .desk-only { display: none !important; }
+  .phone-only-inline { display: inline; }
+  .title-pa { color: var(--muted); font-weight: 500; }
+  h1 .phone-only-inline:first-child { font-weight: 600; }
+  .page-head { flex-wrap: nowrap; align-items: flex-start; }
+  .page-head .actions { flex: none; }
+  /* opportunity: only Change status stays visible, full width */
+  .summary .bar { display: flex; }
+  .summary .bar > .primary { flex: 1; }
+  /* lists: the code small and grey under the name */
+  .table-wrap.list tbody td[data-label="Code"] { order: 2; font-size: 12px; margin-top: -6px; }
+  .table-wrap.list tbody td[data-label="Code"] + td { order: 1; }
+  .table-wrap.list tbody td[data-label="Code"] ~ td:not(:nth-child(2)) { order: 3; }
+  .area-head .area-more { margin-left: 4px; }
+  html.select-open, html.select-open body { overflow: hidden; }
+  .select-pop ul { overscroll-behavior: contain; }
+}
+@media (max-width: 640px) {
+  .area-view .area-head { position: relative; padding-right: 46px; }
+  .area-view .area-head .area-more { position: absolute; top: -2px; right: 0; margin: 0; }
+  .table-wrap.list tbody td[data-label="Code"] .code { font-size: 12px; }
+}
+.phone-only-grid { display: none; }
+@media (max-width: 640px) {
+  .phone-only-grid { display: grid; }
+  .value-grid { grid-template-columns: repeat(4, 1fr); gap: 8px; }
+  .value-grid > div { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+  .value-grid .k { font-size: 11px; color: var(--muted); }
+  .value-grid strong { font-size: 14px; white-space: nowrap; }
+  .project-summary .bar { margin-top: 0; }
+  .opp-summary { padding: 12px; }
+  .opp-summary .bar { margin-top: 0; }
+  /* editing an area: [value · Remove area] on top, then the area dropdown, then qty + unit */
+  .areas:not(.area-view) .area-head > strong { order: -3; font-size: 16px; }
+  .areas:not(.area-view) .area-head > .remove-area { order: -2; margin-left: auto; border: 1px solid var(--bad); border-radius: 8px; padding: 0 12px;
+    min-height: 36px; display: inline-flex; align-items: center; font-size: 14px; background: var(--surface); }
+  .areas:not(.area-view) .area-head > .spacer { order: -1; display: block; flex: 0 0 100%; height: 0; }
+}
+@media (max-width: 640px) {
+  /* section heading and its + New on one line */
+  .section-head { flex-wrap: nowrap; align-items: center; }
+  .section-head h2 { flex: 1 1 0; min-width: 0; }
+  .section-head .actions { width: auto; flex: none; }
+  .section-head > button, .section-head .actions > * { flex: none; min-height: 38px; padding: 0 14px; font-size: 14px; }
+}
+.phone-only-flex { display: none; }
+@media (max-width: 640px) {
+  .phone-only-flex { display: flex; }
+  /* opportunity: its value, then a smaller Change status button, on one line */
+  .opp-summary .bar { align-items: center; gap: 12px; }
+  .opp-summary .bar > .primary { flex: none; padding: 0 18px; min-height: 40px; }
+  .opp-value { flex: 1; flex-direction: column; min-width: 0; }
+  .opp-value .k { font-size: 11px; color: var(--muted); }
+  .opp-value strong { font-size: 18px; }
+  /* area (read-only): 1 · Raft · 19,999 m² · ₹21.8 L · ⋯ on one line */
+  .area-view .area-head { flex-wrap: nowrap; padding-right: 0; }
+  .area-view .area-head .spacer { display: block; flex: 1; height: auto; }
+  .area-view .area-head > strong { white-space: nowrap; }
+  .area-view .area-head .area-more { position: static; flex: none; }
+  .area-view .area-head > .muted { white-space: nowrap; }
+  /* product cards (read-only): no separate value line */
+  .area-view .line-cards td[data-label="Value (₹ L)"] { display: none; }
+}
+@media (max-width: 640px) {
+  .opp-summary .bar > .opp-value { flex: 1 1 auto; padding: 0; }
+  .area-view .area-head .area-no { flex: none; }
+  .area-view .area-head > strong:first-of-type { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+}
+@media (max-width: 640px) { .area-view .area-head > strong:first-of-type { white-space: normal; overflow: visible; } .area-view .area-head { align-items: center; } }
+@media (max-width: 640px) {
+  /* editing a product: Consumption and Price per unit each on their own row (they never move), then Quantity | Price per pack */
+  .line-cards td.line-in { grid-column: 1 / -1; order: 1; }
+  .line-cards td.line-in .unit-input input, .line-cards td.line-in > input { max-width: none; }
+  .line-cards td:first-child { order: 0; }
+  .line-cards td.line-remove { order: 0; }
+  .line-cards td[data-label="Quantity"], .line-cards td[data-label="Price per pack (₹)"] { order: 2; }
+  .line-cards td.line-value { display: none; }
+}
+@media (max-width: 640px) {
+  /* editing areas: room below the last area, so the area being worked on can stay at the top of the screen */
+  .areas:not(.area-view) { padding-bottom: 55vh; }
+}
+@media (max-width: 640px) {
+  /* a project's opportunities: no total card at the bottom (the values are at the top of the page) */
+  .section .table-wrap.list tfoot { display: none; }
+}
+.sku-code { margin-left: 14px; }

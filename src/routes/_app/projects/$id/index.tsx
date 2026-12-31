@@ -51,6 +51,7 @@ function ProjectPage() {
     try { await restoreProjectFn({ data: { id: p.id } }); toast('Project restored'); refresh() } catch (e) { toast((e as Error).message, 'error') }
   }
   const n = p.opportunities.length
+  const stageValue = (stage: string) => p.opportunities.filter((o) => o.stage === stage).reduce((s, o) => s + o.valueL, 0)
 
   const facts: [string, React.ReactNode][] = [
     ['Project type', masterName(meta, p.projectTypeId)], ['Project status', masterName(meta, p.projectStatusId)],
@@ -63,26 +64,40 @@ function ProjectPage() {
 
   return (
     <div>
-      <PageHead title={`${p.code ?? ''} · ${p.name}`} crumbs={[{ label: 'Projects', to: '/projects' }, { label: p.name }]}>
-        {p.dropped ? <button type="button" onClick={restore}>Restore project</button> : null}
-        {p.canDrop ? <button type="button" onClick={() => setDialog('drop')} title="Every opportunity is lost or dropped: take the project off the list (it stays under Dropped)">Drop project</button> : null}
-        {p.canDelete || admin ? <button type="button" className="danger" onClick={() => setDialog('delete')}>Delete</button> : null}
+      <PageHead title={p.name} code={p.code} crumbs={[{ label: 'Projects', to: '/projects' }, { label: p.name }]} more={[
+        { label: details ? 'Hide details' : 'Details', onClick: () => setDetails((v) => !v) },
+        { label: 'Contacts', onClick: () => navigate({ to: '/projects/$id/contacts', params: { id: p.id } }) },
+        { label: `Activity (${p.activity.length})`, onClick: () => setActivity(true) },
+        { label: 'Edit project', onClick: () => setDialog('edit') },
+        { label: 'Restore project', onClick: restore, hidden: !p.dropped },
+        { label: 'Drop project', onClick: () => setDialog('drop'), hidden: !p.canDrop },
+        { label: 'Delete', onClick: () => setDialog('delete'), danger: true, hidden: !(p.canDelete || admin) },
+      ]}>
+        {p.dropped ? <button type="button" className="desk-only" onClick={restore}>Restore project</button> : null}
+        {p.canDrop ? <button type="button" className="desk-only" onClick={() => setDialog('drop')} title="Every opportunity is lost or dropped: take the project off the list (it stays under Dropped)">Drop project</button> : null}
+        {p.canDelete || admin ? <button type="button" className="danger desk-only" onClick={() => setDialog('delete')}>Delete</button> : null}
       </PageHead>
 
       {p.dropped ? <div className="warn-box"><strong>Dropped</strong> {p.droppedAt ? `on ${fmtDate(p.droppedAt)}` : ''}{p.dropReason ? ` · ${p.dropReason}` : ''}.
         It isn’t on the Projects list. Restore it to add or reopen opportunities.</div> : null}
-      <div className="card summary">
-        <div className="line">
+      <div className="card summary project-summary">
+        <div className="line desk-only">
           {p.mustWin ? <Badge text="★ Must win" kind="warn" /> : null}
           <span className="kv"><span className="k">Account</span><strong>{p.accountName || '–'}</strong></span>
           <span className="kv"><span className="k">Cost</span>₹{fmtNum(p.costCr)} Cr{p.categoryName ? ` · ${p.categoryName}` : ''}</span>
           <span className="kv"><span className="k">Owner</span>{p.ownerName}</span>
         </div>
-        <div className="line">
+        <div className="line desk-only">
           <span className="kv"><span className="k">Open value</span><strong>{fmtL(p.openValueL)}</strong></span>
           <span className="kv"><span className="k">Total</span>{fmtL(p.totalValueL)}</span>
         </div>
-        <div className="bar">
+        {/* phones: just the values */}
+        <div className="value-grid phone-only-grid">
+          {([['Open', p.openValueL], ['Won', stageValue('won')], ['Lost', stageValue('lost')], ['Total', p.totalValueL]] as [string, number][]).map(([k, v]) => (
+            <div key={k}><span className="k">{k}</span><strong>{fmtL(v)}</strong></div>
+          ))}
+        </div>
+        <div className="bar desk-only">
           <button type="button" onClick={() => setDetails((v) => !v)} aria-expanded={details}>{details ? 'Hide details ▴' : 'Details ▾'}</button>
           <Link className="btn" to="/projects/$id/contacts" params={{ id: p.id }}>Contacts</Link>
           <button type="button" onClick={() => setActivity(true)}>Activity <span className="count">{p.activity.length}</span></button>
@@ -99,7 +114,7 @@ function ProjectPage() {
       <div className="section">
         <div className="section-head">
           <h2>Opportunities</h2>
-          {p.dropped ? null : <button type="button" className="primary" onClick={() => setDialog('opportunity')}>+ <span className="phone-hide">Add </span>Opportunity</button>}
+          {p.dropped ? null : <button type="button" className="primary" onClick={() => setDialog('opportunity')}>+ <span className="phone-hide">Add opportunity</span><span className="phone-only-inline">New</span></button>}
         </div>
         <Opportunities project={p} onRow={(id) => navigate({ to: '/opportunities/$id', params: { id } })} />
       </div>

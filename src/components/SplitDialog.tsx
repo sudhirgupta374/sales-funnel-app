@@ -71,7 +71,7 @@ export function SplitDialog({ opportunity: o, onClose, onDone }: { opportunity: 
                     <td className="num nowrap">{fmtNum(a.qty)} {unit}</td>
                     <td className="num">
                       <div className="unit-input">
-                        <input aria-label={`Quantity to give: ${masterName(meta, a.areaId)}`} type="number" min={0} step="any" value={qty[a.id] ?? ''} placeholder="0"
+                        <input aria-label={`Quantity to give: ${masterName(meta, a.areaId)}`} type="number" inputMode="decimal" min={0} step="any" value={qty[a.id] ?? ''} placeholder="0"
                           onChange={(e) => setQty((q) => ({ ...q, [a.id]: e.target.value }))} className={g > a.qty ? 'bad' : undefined} />
                         <span className="muted">{unit}</span>
                       </div>

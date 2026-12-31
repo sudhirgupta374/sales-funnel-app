@@ -320,7 +320,7 @@ function WeightsEditor() {
   const specs = mastersOf(meta, 'specStatus').filter((x) => x.active)
   const dirty = Object.entries(values).some(([k, v]) => String(meta.weights[k] ?? '') !== v) || Object.keys(meta.weights).some((k) => !(k in values))
   const input = (key: string, fallback: number) => (
-    <input type="number" step="any" className="weight-input" aria-label={key} value={values[key] ?? String(fallback)}
+    <input type="number" inputMode="decimal" step="any" className="weight-input" aria-label={key} value={values[key] ?? String(fallback)}
       onChange={(e) => setValues((v) => ({ ...v, [key]: e.target.value }))} />
   )
   const save = async () => {

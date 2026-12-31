@@ -259,8 +259,8 @@ function FilterMenu<T>({ column: c, rows, anchor, filter, sortDir, onSort, onCha
         </>
       ) : c.filter === 'range' ? (
         <div className="filter-range">
-          <label>From<input type="number" step="any" value={range.from ?? ''} onChange={(e) => onChange({ ...range, from: e.target.value })} /></label>
-          <label>To<input type="number" step="any" value={range.to ?? ''} onChange={(e) => onChange({ ...range, to: e.target.value })} /></label>
+          <label>From<input type="number" inputMode="decimal" step="any" value={range.from ?? ''} onChange={(e) => onChange({ ...range, from: e.target.value })} /></label>
+          <label>To<input type="number" inputMode="decimal" step="any" value={range.to ?? ''} onChange={(e) => onChange({ ...range, to: e.target.value })} /></label>
           <div className="hint">Values in the column’s unit{c.num ? ` (e.g. ${fmtNum(10)})` : ''}.</div>
         </div>
       ) : (

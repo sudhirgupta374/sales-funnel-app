@@ -2,7 +2,7 @@
 // for a new revision. The product lines come from the opportunity's application areas (packs and price per pack).
 import { useEffect, useState } from 'react'
 import type { CompanyOption } from './Companies.tsx'
-import { ErrorBox, Field, Loading, Modal, SearchSelect, fmtDate, fmtNum, useFeedback } from './ui.tsx'
+import { ErrorBox, Field, Loading, Modal, SearchSelect, downloadFile, fmtDate, fmtNum, useFeedback } from './ui.tsx'
 import { createSpaFn, listCompanyOptionsFn, listSpasFn, spaDraftFn } from '../lib/api.ts'
 import { masterOptions, useMeta } from '../lib/session.ts'
 import type { SpaInput } from '../server/services.ts'
@@ -10,7 +10,7 @@ import type { SpaInput } from '../server/services.ts'
 type Draft = Awaited<ReturnType<typeof spaDraftFn>>
 type Revision = Awaited<ReturnType<typeof listSpasFn>>[number]
 
-const download = (id: number) => { window.location.href = `/api/export/spa-${id}.xlsx` }
+const download = (id: number) => { downloadFile(`/api/export/spa-${id}.xlsx`, `SPA-${id}.xlsx`).catch(() => { window.location.href = `/api/export/spa-${id}.xlsx` }) }
 /** Can this device share files (phones: WhatsApp, email…)? */
 const canShareFiles = () => typeof navigator !== 'undefined' && typeof navigator.canShare === 'function'
   && navigator.canShare({ files: [new File([''], 'x.xlsx', { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' })] })

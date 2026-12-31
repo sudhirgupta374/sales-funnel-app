@@ -97,6 +97,7 @@ export function Field(p: FieldProps) {
   } else {
     input = (
       <input key={p.name} {...common} {...valueProps} type={p.type ?? 'text'} list={p.list} placeholder={p.placeholder}
+        inputMode={p.type === 'number' ? 'decimal' : p.type === 'tel' ? 'tel' : undefined}
         step={p.type === 'number' ? 'any' : undefined} min={p.type === 'number' ? 0 : undefined}
         autoComplete={p.autoComplete ?? 'off'} />
     )
@@ -211,9 +212,10 @@ export function SearchSelect({ id, name, options, value, defaultValue, onChange,
         <input className="select-proxy" tabIndex={-1} aria-hidden="true" name={name} value={current} required={required} disabled={disabled}
           onChange={() => {}} onFocus={() => btn.current?.focus()} />
       ) : null}
+      {open && pos && typeof document !== 'undefined' ? <SelectLock /> : null}
       {open && pos && typeof document !== 'undefined' ? createPortal(
         <div ref={pop} className="select-pop" style={{ left: pos.left, top: pos.top, bottom: pos.bottom, width: pos.width }}>
-          <input autoFocus className="select-search" value={q} placeholder="Type to search…" aria-label="Search"
+          <input ref={(el) => { if (el && document.activeElement !== el) el.focus({ preventScroll: true }) }} className="select-search" value={q} placeholder="Type to search…" aria-label="Search"
             aria-controls={listId} aria-activedescendant={items[active] ? `${listId}-${active}` : undefined}
             onChange={(e) => { setQ(e.target.value); setActive(0) }} onKeyDown={onSearchKey} />
           <ul id={listId} role="listbox" style={{ maxHeight: Math.max(120, pos.maxHeight - 50) }}>
@@ -469,6 +471,96 @@ export function useSubmit(action: (data: Record<string, unknown>, form: HTMLForm
     }
   }
   return { busy, error, setError, onSubmit }
+}
+
+/** While a dropdown is open the page behind it doesn't scroll (phones). */
+function SelectLock() {
+  useEffect(() => {
+    const html = document.documentElement
+    // phones: opening the keyboard can scroll the page; put it back where it was when the dropdown closes
+    const y = window.scrollY
+    html.classList.add('select-open')
+    return () => {
+      html.classList.remove('select-open')
+      if (window.matchMedia('(max-width: 640px)').matches && Math.abs(window.scrollY - y) > 40) window.scrollTo({ top: y })
+    }
+  }, [])
+  return null
+}
+
+// ---------- downloads ----------
+/**
+ * Downloads a file from the app without leaving it (phones would otherwise open the file in the browser's own
+ * viewer, with no way back to the app). The file name comes from the server.
+ */
+export async function downloadFile(url: string, fallbackName = 'download.xlsx') {
+  const res = await fetch(url, { credentials: 'same-origin' })
+  if (!res.ok) throw new Error(res.status === 401 ? 'Please sign in again' : 'The file could not be downloaded')
+  const cd = res.headers.get('Content-Disposition') ?? ''
+  const name = decodeURIComponent(/filename\*=UTF-8''([^;]+)/.exec(cd)?.[1] ?? '') || /filename="([^"]+)"/.exec(cd)?.[1] || fallbackName
+  const href = URL.createObjectURL(await res.blob())
+  const a = document.createElement('a')
+  a.href = href
+  a.download = name
+  document.body.appendChild(a)
+  a.click()
+  a.remove()
+  setTimeout(() => URL.revokeObjectURL(href), 60_000)
+  return name
+}
+
+/** A button that downloads a file (see downloadFile), showing "Preparing…" while it loads. */
+export function DownloadButton({ url, children, title, className = 'btn' }: { url: string; children: ReactNode; title?: string; className?: string }) {
+  const { toast } = useFeedback()
+  const [busy, setBusy] = useState(false)
+  return (
+    <button type="button" className={className} title={title} disabled={busy}
+      onClick={async () => { setBusy(true); try { await downloadFile(url) } catch (e) { toast((e as Error).message, 'error') } finally { setBusy(false) } }}>
+      {busy ? 'Preparing…' : children}
+    </button>
+  )
+}
+
+// ---------- ⋯ menu ----------
+export type MenuItem = { label: ReactNode; onClick: () => void; danger?: boolean; hidden?: boolean }
+
+/** A ⋯ button that opens a short list of actions (used on phones to keep pages uncluttered). */
+export function MoreMenu({ items, className = '', label = 'More actions' }: { items: MenuItem[]; className?: string; label?: string }) {
+  const [anchor, setAnchor] = useState<HTMLElement | null>(null)
+  const pop = useRef<HTMLDivElement>(null)
+  const [pos, setPos] = useState({ top: 0, right: 8 })
+  const shown = items.filter((i) => !i.hidden)
+  useLayoutEffect(() => {
+    if (!anchor) return
+    const r = anchor.getBoundingClientRect()
+    setPos({ top: r.bottom + 6, right: Math.max(8, window.innerWidth - r.right) })
+    const onDown = (e: MouseEvent | TouchEvent) => { if (!pop.current?.contains(e.target as Node) && !anchor.contains(e.target as Node)) setAnchor(null) }
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setAnchor(null) }
+    const close = () => setAnchor(null)
+    document.addEventListener('mousedown', onDown)
+    document.addEventListener('touchstart', onDown)
+    document.addEventListener('keydown', onKey)
+    window.addEventListener('scroll', close, { passive: true })
+    return () => {
+      document.removeEventListener('mousedown', onDown); document.removeEventListener('touchstart', onDown)
+      document.removeEventListener('keydown', onKey); window.removeEventListener('scroll', close)
+    }
+  }, [anchor])
+  if (!shown.length) return null
+  return (
+    <>
+      <button type="button" className={`more-btn ${className}`} aria-label={label} title={label} aria-haspopup="menu" aria-expanded={!!anchor}
+        onClick={(e) => { e.stopPropagation(); setAnchor(anchor ? null : e.currentTarget) }}>
+        <svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><circle cx="4" cy="10" r="1.8" fill="currentColor" /><circle cx="10" cy="10" r="1.8" fill="currentColor" /><circle cx="16" cy="10" r="1.8" fill="currentColor" /></svg>
+      </button>
+      {anchor && typeof document !== 'undefined' ? createPortal(
+        <div ref={pop} className="more-pop" role="menu" style={{ top: pos.top, right: pos.right }}>
+          {shown.map((it, i) => (
+            <button key={i} type="button" role="menuitem" className={it.danger ? 'danger-text' : ''} onClick={() => { setAnchor(null); it.onClick() }}>{it.label}</button>
+          ))}
+        </div>, document.body) : null}
+    </>
+  )
 }
 
 // ---------- phone numbers ----------
